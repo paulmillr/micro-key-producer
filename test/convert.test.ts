@@ -726,8 +726,11 @@ describe('convert', () => {
           // Sec
           const derSecKey = await web.utils.convertSecretKey(keys.secretKey, 'raw', 'pkcs8');
           deepStrictEqual(der.secretKey.decode(derSecKey), keys.secretKey);
-          // WebCrypto PKCS#8 from a raw EC secret omits inner publicKey and parameters.
-          deepStrictEqual(der.secretKey.encode(keys.secretKey, { noPublicKey: true }), derSecKey);
+          // WebCrypto PKCS#8 from a raw EC secret omits inner publicKey and parameters on most
+          // runtimes; Node 24.23+ re-derives and includes the public key.
+          const minimalSecKey = der.secretKey.encode(keys.secretKey, { noPublicKey: true });
+          if (derSecKey.length === minimalSecKey.length) deepStrictEqual(minimalSecKey, derSecKey);
+          else deepStrictEqual(der.secretKey.encode(keys.secretKey), derSecKey);
           // Round-trip
           const webFullPkcs8 = await web.utils.randomSecretKey('pkcs8');
           deepStrictEqual(der.secretKey.encode(der.secretKey.decode(webFullPkcs8)), webFullPkcs8);
