@@ -14,14 +14,13 @@ import {
   bytesToHex,
   concatBytes,
   createView,
-  type TRet,
   utf8ToBytes,
 } from '@noble/hashes/utils.js';
 import { astring } from './utils.ts';
 
 // treeshake: standalone constants should not keep the derivation helpers in tiny entry bundles.
 /** SLIP-0010 master secret label for ed25519 keys. */
-export const MASTER_SECRET: TRet<Uint8Array> = /* @__PURE__ */ (() =>
+export const MASTER_SECRET: Uint8Array<ArrayBuffer> = /* @__PURE__ */ (() =>
   utf8ToBytes('ed25519 seed'))();
 /** Hardened child index offset. */
 export const HARDENED_OFFSET: number = 0x80000000;
@@ -73,17 +72,17 @@ interface HDKeyOpt {
 export class HDKey {
   // RFC 8032 public keys are bare 32-byte ENC(A); `publicKey` adds the
   // SLIP-0010/BIP-0032 0x00 prefix below.
-  get publicKeyRaw(): Uint8Array {
+  get publicKeyRaw(): Uint8Array<ArrayBuffer> {
     return ed25519.getPublicKey(this.privateKey);
   }
   // SLIP-0010 serializes ed25519 public keys as 0x00 || ENC(A), so expose a
   // detached prefixed form here instead of the bare RFC 8032 bytes.
-  get publicKey(): Uint8Array {
+  get publicKey(): Uint8Array<ArrayBuffer> {
     return concatBytes(ZERO, this.publicKeyRaw);
   }
   // BIP-0032 key identifiers are HASH160 values over the serialized public key;
   // `fingerprint` truncates this to the first four bytes below.
-  get pubHash(): Uint8Array {
+  get pubHash(): Uint8Array<ArrayBuffer> {
     return ripemd160(sha256(this.publicKey));
   }
   // BIP-0032 fingerprints are the unsigned first four bytes of the identifier;
@@ -179,7 +178,7 @@ export class HDKey {
     });
   }
 
-  sign(message: Uint8Array): Uint8Array {
+  sign(message: Uint8Array): Uint8Array<ArrayBuffer> {
     message = abytes(message, undefined, 'message');
     // RFC 8032 signs with the current 32-byte private key bytes directly; the
     // public key is derived internally from that seed material.

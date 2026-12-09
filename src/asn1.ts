@@ -5,7 +5,7 @@
  */
 import { bytesToNumberBE } from '@noble/ciphers/utils.js';
 import { numberToVarBytesBE } from '@noble/curves/utils.js';
-import { bytesToHex, concatBytes, hexToBytes, type TArg, type TRet } from '@noble/hashes/utils.js';
+import { bytesToHex, concatBytes, hexToBytes } from '@noble/hashes/utils.js';
 import { ascii, utf8 } from '@scure/base';
 import * as P from 'micro-packed';
 import { astring, deepFreeze } from './utils.ts';
@@ -194,16 +194,15 @@ const OIDS_INVERT = /* @__PURE__ */ (() =>
  */
 export const oidName: P.CoderType<string> = /* @__PURE__ */ deepFreeze(
   /* @__PURE__ */ P.apply(oid, {
-    encode: (v: TArg<string>): string => {
-      v = astring(v as string, 'value');
-      return OIDS_INVERT[v as string] || (v as string);
+    encode: (v: string): string => {
+      v = astring(v, 'value');
+      return OIDS_INVERT[v] || v;
     },
-    decode: (v: TArg<string>): string => {
-      v = astring(v as string, 'value');
-      const s = v as string;
-      const id = OIDS[s as keyof typeof OIDS];
+    decode: (v: string): string => {
+      v = astring(v, 'value');
+      const id = OIDS[v as keyof typeof OIDS];
       if (id) return id;
-      if (/^[0-9]+(?:\.[0-9]+)+$/.test(s)) return s;
+      if (/^[0-9]+(?:\.[0-9]+)+$/.test(v)) return v;
       throw new Error(`unknown oid ${v}`);
     },
   })
@@ -218,7 +217,7 @@ const lenBody = (len: number, width?: number, minimal = true): number[] => {
   while (out.length < width) out.unshift(0);
   return out;
 };
-const lenValue = (bytes: TArg<Uint8Array>): number => {
+const lenValue = (bytes: Uint8Array): number => {
   let len = 0;
   for (const b of bytes) {
     if (len > (Number.MAX_SAFE_INTEGER - b) / 256) throw new Error('length exceeds safe integer');
@@ -282,7 +281,6 @@ type ASN1DebugTag =
   | { TAG: 'private'; data: { constructed: number; number: number } };
 type ASN1DebugTLV = { tag: ASN1DebugTag; data: Uint8Array };
 type ASN1Debug = null | bigint | string | Uint8Array | ASN1DebugTLV | ASN1Debug[];
-const asDebug = (v: TArg<ASN1Debug>): TRet<ASN1Debug> => v as TRet<ASN1Debug>;
 type ASN1StructRecord<T extends Record<string, unknown>> = { [K in keyof T]: P.CoderType<T[K]> };
 /** Generic ASN.1 tree node used for lossless unsupported DER TLV payloads. */
 type TLVNode = {
@@ -492,12 +490,10 @@ const _ASN1 = /* @__PURE__ */ (() => {
             throw new Error('DER INTEGER non-minimal');
           return bytesToNumberBE(bytes);
         },
-        decode(value) {
+        decode(value): Uint8Array<ArrayBuffer> {
           if (value < 0) throw new Error('negative values not allowed');
           const bytes = numberToVarBytesBE(value);
-          return (
-            bytes[0] & 0x80 ? concatBytes(Uint8Array.of(0x00), bytes) : bytes
-          ) as TRet<Uint8Array>;
+          return bytes[0] & 0x80 ? concatBytes(Uint8Array.of(0x00), bytes) : bytes;
         },
       }) satisfies P.CoderType<bigint>
     );
@@ -535,16 +531,11 @@ const _ASN1 = /* @__PURE__ */ (() => {
   const BitString = tagged(
     BitStringRaw.tagByte,
     /* @__PURE__ */ P.apply(BitStringRaw.inner, {
-      encode: (d: TArg<{ unused: number; bytes: Uint8Array }>): TRet<Uint8Array> => {
-        const bs = d as { unused: number; bytes: Uint8Array };
-        if (bs.unused !== 0) throw new Error('ASN1.bitString: non-zero amount of leftover bits');
-        return bs.bytes as TRet<Uint8Array>;
+      encode: (d: { unused: number; bytes: Uint8Array }): Uint8Array => {
+        if (d.unused !== 0) throw new Error('ASN1.bitString: non-zero amount of leftover bits');
+        return d.bytes;
       },
-      decode: (bytes: TArg<Uint8Array>): TRet<{ unused: number; bytes: Uint8Array }> =>
-        ({ unused: 0, bytes: bytes as Uint8Array }) as TRet<{
-          unused: number;
-          bytes: Uint8Array;
-        }>,
+      decode: (bytes: Uint8Array): { unused: number; bytes: Uint8Array } => ({ unused: 0, bytes }),
     })
   );
   const Boolean = tagged(
@@ -580,12 +571,12 @@ const _ASN1 = /* @__PURE__ */ (() => {
   const TeletexString = tagged(
     0x14,
     /* @__PURE__ */ P.apply(/* @__PURE__ */ P.bytes(null), {
-      encode: (b: TArg<Uint8Array>): string => {
+      encode: (b: Uint8Array): string => {
         let out = '';
         for (let i = 0; i < b.length; i++) out += String.fromCharCode(b[i]);
         return out;
       },
-      decode: (s: string): TRet<Uint8Array> => {
+      decode: (s: string): Uint8Array<ArrayBuffer> => {
         const out = new Uint8Array(s.length);
         for (let i = 0; i < s.length; i++) {
           const c = s.charCodeAt(i);
@@ -593,7 +584,7 @@ const _ASN1 = /* @__PURE__ */ (() => {
             throw new Error(`expected latin1 character, got U+${c.toString(16).toUpperCase()}`);
           out[i] = c;
         }
-        return out as TRet<Uint8Array>;
+        return out;
       },
     }) satisfies P.CoderType<string>
   );
@@ -616,7 +607,7 @@ const _ASN1 = /* @__PURE__ */ (() => {
   const BMPString = tagged(
     0x1e,
     /* @__PURE__ */ P.apply(/* @__PURE__ */ P.bytes(null), {
-      encode: (b: TArg<Uint8Array>): string => {
+      encode: (b: Uint8Array): string => {
         if (b.length % 2) throw new Error('BMPString length must be even');
         let out = '';
         for (let i = 0; i < b.length; i += 2) {
@@ -626,7 +617,7 @@ const _ASN1 = /* @__PURE__ */ (() => {
         }
         return out;
       },
-      decode: (s: string): TRet<Uint8Array> => {
+      decode: (s: string): Uint8Array<ArrayBuffer> => {
         const out = new Uint8Array(s.length * 2);
         for (let i = 0; i < s.length; i++) {
           const c = s.charCodeAt(i);
@@ -634,7 +625,7 @@ const _ASN1 = /* @__PURE__ */ (() => {
           out[i * 2] = c >>> 8;
           out[i * 2 + 1] = c & 0xff;
         }
-        return out as TRet<Uint8Array>;
+        return out;
       },
     }) satisfies P.CoderType<string>
   );
@@ -647,7 +638,7 @@ const _ASN1 = /* @__PURE__ */ (() => {
   const UniversalString = tagged(
     0x1c,
     /* @__PURE__ */ P.apply(/* @__PURE__ */ P.bytes(null), {
-      encode: (b: TArg<Uint8Array>): string => {
+      encode: (b: Uint8Array): string => {
         if (b.length % 4) throw new Error('UniversalString length must be multiple of 4');
         let out = '';
         for (let i = 0; i < b.length; i += 4) {
@@ -657,7 +648,7 @@ const _ASN1 = /* @__PURE__ */ (() => {
         }
         return out;
       },
-      decode: (s: string): TRet<Uint8Array> => {
+      decode: (s: string): Uint8Array<ArrayBuffer> => {
         const chars = [...s];
         const out = new Uint8Array(chars.length * 4);
         for (let i = 0; i < chars.length; i++) {
@@ -668,7 +659,7 @@ const _ASN1 = /* @__PURE__ */ (() => {
           out[i * 4 + 2] = (c >>> 8) & 0xff;
           out[i * 4 + 3] = c & 0xff;
         }
-        return out as TRet<Uint8Array>;
+        return out;
       },
     }) satisfies P.CoderType<string>
   );
@@ -678,10 +669,10 @@ const _ASN1 = /* @__PURE__ */ (() => {
   // ASN.1 values; preserve exactly one DER TLV here without schema-parsing
   // constructed children or rejecting high-tag-number identifiers.
   const Any = /* @__PURE__ */ P.wrap({
-    encodeStream(w, value: TArg<Uint8Array>) {
+    encodeStream(w, value: Uint8Array) {
       w.bytes(Any.decode(value));
     },
-    decodeStream(r): TRet<Uint8Array> {
+    decodeStream(r): Uint8Array<ArrayBuffer> {
       const tag: number[] = [r.byte()];
       if ((tag[0] & 0x1f) === 0x1f) {
         const high = readHighTagNumber(() => r.byte());
@@ -698,11 +689,7 @@ const _ASN1 = /* @__PURE__ */ (() => {
         if (len < 0x80 || lb[0] === 0) throw new Error('DER non-minimal length encoding');
         lenBytes = [a, ...lb];
       }
-      return concatBytes(
-        Uint8Array.from(tag),
-        Uint8Array.from(lenBytes),
-        r.bytes(len)
-      ) as TRet<Uint8Array>;
+      return concatBytes(Uint8Array.from(tag), Uint8Array.from(lenBytes), r.bytes(len));
     },
   }) satisfies P.CoderType<Uint8Array>;
   const sequence = <T extends Record<string, unknown>>(fields: ASN1StructRecord<T>) => {
@@ -715,7 +702,7 @@ const _ASN1 = /* @__PURE__ */ (() => {
     // BER SET members are unordered; DER callers keep sorted-order validation,
     // while BER-facing CMS containers opt out per RFC 5652 sections 1 and 1.1.1.
     const ber = !!opts.ber;
-    const cmp = (a: TArg<Uint8Array>, b: TArg<Uint8Array>): number => {
+    const cmp = (a: Uint8Array, b: Uint8Array): number => {
       const n = Math.min(a.length, b.length);
       for (let i = 0; i < n; i++) {
         const d = a[i] - b[i];
@@ -728,8 +715,8 @@ const _ASN1 = /* @__PURE__ */ (() => {
       encode(raw) {
         return { raw, value: inner.decode(raw) };
       },
-      decode(value): TRet<Uint8Array> {
-        return value.raw as TRet<Uint8Array>;
+      decode(value): Uint8Array {
+        return value.raw;
       },
     });
     return basic(
@@ -784,11 +771,11 @@ const _ASN1 = /* @__PURE__ */ (() => {
         }
         throw new Error('ASN1.choice: unknown variant=' + tag);
       },
-      decode(value): TRet<Uint8Array> {
+      decode(value): Uint8Array<ArrayBuffer> {
         if (!value.TAG || !variants[value.TAG])
           throw new Error('ASN1.choice: unknown variant=' + (value.TAG as string));
         const variant = variants[value.TAG] as unknown as P.CoderType<ChoiceResult<T>['data']>;
-        return variant.encode(value.data) as TRet<Uint8Array>;
+        return variant.encode(value.data);
       },
     });
     return {
@@ -815,21 +802,20 @@ const _ASN1 = /* @__PURE__ */ (() => {
 
   // Small schema-less parser for debug. Useful to see whats going on inside, but not enough for schema parsing.
   const debug: P.CoderType<ASN1Debug> = P.apply<P.UnwrapCoder<typeof tlv>, ASN1Debug>(tlv, {
-    encode(from: P.UnwrapCoder<typeof tlv>): TRet<ASN1Debug> {
+    encode(from: P.UnwrapCoder<typeof tlv>): ASN1Debug {
       if (from.tag.TAG === 'universal') {
         if (['sequence', 'set'].includes(from.tag.data.type))
-          return asDebug(P.array(null, debug).decode(from.data));
-        if (from.tag.data.type === 'integer') return asDebug(Integer.inner.decode(from.data));
-        if (from.tag.data.type === 'oid') return asDebug(OIDMap.inner.decode(from.data));
-        if (from.tag.data.type === 'octetString')
-          return asDebug(OctetString.inner.decode(from.data));
+          return P.array(null, debug).decode(from.data);
+        if (from.tag.data.type === 'integer') return Integer.inner.decode(from.data);
+        if (from.tag.data.type === 'oid') return OIDMap.inner.decode(from.data);
+        if (from.tag.data.type === 'octetString') return OctetString.inner.decode(from.data);
         if (from.tag.data.type === 'null') return null;
       }
       if (from.tag.TAG === 'contextSpecific' && from.tag.data.constructed)
-        return asDebug(debug.decode(from.data));
-      return from as TRet<ASN1Debug>;
+        return debug.decode(from.data);
+      return from;
     },
-    decode(_to: TArg<ASN1Debug>): P.UnwrapCoder<typeof tlv> {
+    decode(_to: ASN1Debug): P.UnwrapCoder<typeof tlv> {
       // Without schema we cannot know how to encode stuff (is Uint8Array is octetString or bitString?)
       throw new Error('not supported');
     },
@@ -868,10 +854,10 @@ const _ASN1 = /* @__PURE__ */ (() => {
     return { ...base, valueHex: bytesToHex(value) };
   };
   const tlvNodeToBytes = (
-    n: TArg<TLVNode>,
+    n: TLVNode,
     budget: ASN1Budget,
     depth: number
-  ): TRet<Uint8Array> => {
+  ): Uint8Array<ArrayBuffer> => {
     takeASN1Budget(budget, depth);
     if (n.children) checkASN1Children(budget, n.children.length);
     const value = n.children
@@ -879,46 +865,35 @@ const _ASN1 = /* @__PURE__ */ (() => {
       : hexToBytes(n.valueHex || '');
     const tag = n.tagHex ? hexToBytes(n.tagHex) : Uint8Array.of(n.tag);
     if (tag[0] !== n.tag) throw new Error('TLVNode tagHex/tag mismatch');
-    return concatBytes(tag, DERLength.encode(value.length), value) as TRet<Uint8Array>;
+    return concatBytes(tag, DERLength.encode(value.length), value);
   };
   const TLVNode = /* @__PURE__ */ P.apply(Any, {
     encode: (raw): TLVNode => tlvNodeFromBytes(raw, asn1Budget(), 1),
-    decode: (n: TArg<TLVNode>): TRet<Uint8Array> => tlvNodeToBytes(n, asn1Budget(), 1),
+    decode: (n: TLVNode): Uint8Array<ArrayBuffer> => tlvNodeToBytes(n, asn1Budget(), 1),
   }) satisfies P.CoderType<TLVNode>;
   const toTLV = <T>(coder: P.CoderType<T>, value: T): TLVNode =>
     TLVNode.decode(coder.encode(value));
   const StringOrRaw = /* @__PURE__ */ P.apply(TLVNode, {
-    encode: (n: TArg<TLVNode>): TRet<ASN1StringOrRaw> => {
-      const node = n as TLVNode;
-      if (stringTags.includes(node.tag))
-        return StringValue.decode(TLVNode.encode(node)) as TRet<ASN1StringOrRaw>;
-      return { TAG: 'raw', data: node } as TRet<ASN1StringOrRaw>;
+    encode: (node: TLVNode): ASN1StringOrRaw => {
+      if (stringTags.includes(node.tag)) return StringValue.decode(TLVNode.encode(node));
+      return { TAG: 'raw', data: node };
     },
-    decode: (v: TArg<ASN1StringOrRaw>): TLVNode => {
-      const value = v as ASN1StringOrRaw;
+    decode: (value: ASN1StringOrRaw): TLVNode => {
       return value.TAG === 'raw' ? value.data : toTLV(StringValue, value);
     },
   }) satisfies P.CoderType<ASN1StringOrRaw>;
   const AnyValue = /* @__PURE__ */ P.apply(TLVNode, {
-    encode: (n: TArg<TLVNode>): TRet<ASN1AnyValue> => {
-      const node = n as TLVNode;
+    encode: (node: TLVNode): ASN1AnyValue => {
       const der = TLVNode.encode(node);
-      if (node.tag === Boolean.tagByte)
-        return { TAG: 'bool', data: Boolean.decode(der) } as TRet<ASN1AnyValue>;
-      if (node.tag === Integer.tagByte)
-        return { TAG: 'int', data: Integer.decode(der) } as TRet<ASN1AnyValue>;
-      if (node.tag === OID.tagByte)
-        return { TAG: 'oid', data: OIDMap.decode(der) } as TRet<ASN1AnyValue>;
-      if (node.tag === OctetString.tagByte)
-        return { TAG: 'octet', data: OctetString.decode(der) } as TRet<ASN1AnyValue>;
-      if (timeTags.includes(node.tag))
-        return { TAG: 'time', data: Time.decode(der) } as TRet<ASN1AnyValue>;
-      if (stringTags.includes(node.tag))
-        return { TAG: 'text', data: StringValue.decode(der) } as TRet<ASN1AnyValue>;
-      return { TAG: 'raw', data: node } as TRet<ASN1AnyValue>;
+      if (node.tag === Boolean.tagByte) return { TAG: 'bool', data: Boolean.decode(der) };
+      if (node.tag === Integer.tagByte) return { TAG: 'int', data: Integer.decode(der) };
+      if (node.tag === OID.tagByte) return { TAG: 'oid', data: OIDMap.decode(der) };
+      if (node.tag === OctetString.tagByte) return { TAG: 'octet', data: OctetString.decode(der) };
+      if (timeTags.includes(node.tag)) return { TAG: 'time', data: Time.decode(der) };
+      if (stringTags.includes(node.tag)) return { TAG: 'text', data: StringValue.decode(der) };
+      return { TAG: 'raw', data: node };
     },
-    decode: (x: TArg<ASN1AnyValue>): TLVNode => {
-      const v = x as ASN1AnyValue;
+    decode: (v: ASN1AnyValue): TLVNode => {
       if (v.TAG === 'raw') return v.data;
       if (v.TAG === 'text') return toTLV(StringValue, v.data);
       if (v.TAG === 'oid') return toTLV(OIDMap, v.data);
@@ -1076,17 +1051,12 @@ type ASN1Pub = {
   validate: <C extends object>(inner: C, fn: (value: ASN1Value<C>) => ASN1Value<C>) => C;
 };
 /** Generic ASN.1 building blocks. */
-export const ASN1: TRet<ASN1Pub> = /* @__PURE__ */ deepFreeze(
-  _ASN1 as unknown as ASN1Pub
-) as unknown as TRet<ASN1Pub>;
+export const ASN1: ASN1Pub = /* @__PURE__ */ deepFreeze(_ASN1 as unknown as ASN1Pub);
 type BERPub = {
-  view: (src: TArg<Uint8Array>, opts?: BEROpts) => TRet<BERDoc>;
-  decode: (
-    src: TArg<Uint8Array>,
-    opts?: { allowBER?: boolean }
-  ) => TRet<{ nodes: BerNode[]; der: Uint8Array }>;
-  encode: (nodes: BerNode[], der: TArg<Uint8Array>) => TRet<Uint8Array>;
-  normalize: (src: TArg<Uint8Array>, opts?: { allowBER?: boolean }) => TRet<Uint8Array>;
+  view: (src: Uint8Array, opts?: BEROpts) => BERDoc;
+  decode: (src: Uint8Array, opts?: { allowBER?: boolean }) => BERDoc;
+  encode: (nodes: BerNode[], der: Uint8Array) => Uint8Array<ArrayBuffer>;
+  normalize: (src: Uint8Array, opts?: { allowBER?: boolean }) => Uint8Array<ArrayBuffer>;
 };
 type DERPub = {
   /** DER length coder with minimal-length validation. */
@@ -1114,20 +1084,20 @@ type BerRawNode = {
   tagNum: number;
   cons: boolean;
 };
-type BERDoc = { nodes: BerNode[]; der: Uint8Array };
+type BERDoc = { nodes: BerNode[]; der: Uint8Array<ArrayBuffer> };
 type BEROpts = { allowBER?: boolean };
-const berRaw = (n: unknown): TRet<BerRawNode> => n as TRet<BerRawNode>;
+const berRaw = (n: BerRawNode): BerRawNode => n;
 // RFC 5958 receivers must accept BER input, so this helper keeps enough
 // BER metadata to re-emit indefinite/constructed forms while also exposing
 // a DER-normalized byte view for the higher-level converters.
 const _BER = {
   parse: (
-    src: TArg<Uint8Array>,
+    src: Uint8Array,
     pos: number,
     allowBER: boolean,
     budget: ASN1Budget,
     depth: number
-  ): TRet<BerRawNode> => {
+  ): BerRawNode => {
     takeASN1Budget(budget, depth);
     const aTag = src[pos++];
     if (aTag === undefined) throw new Error('unexpected end of input');
@@ -1327,21 +1297,21 @@ const _BER = {
       cons: tg.cons,
     });
   },
-  tag: (cls: number, cons: boolean, tagNum: number): TRet<Uint8Array> => {
+  tag: (cls: number, cons: boolean, tagNum: number): Uint8Array<ArrayBuffer> => {
     if (!Number.isInteger(cls) || cls < 0 || cls > 3) throw new Error(`invalid BER class ${cls}`);
     if (!Number.isInteger(tagNum) || tagNum < 0 || tagNum > BER_TAG_MAX)
       throw new Error(`invalid BER tag number ${tagNum}`);
     const c = cons ? 0x20 : 0x00;
-    if (tagNum < 31) return Uint8Array.from([(cls << 6) | c | tagNum]) as TRet<Uint8Array>;
+    if (tagNum < 31) return Uint8Array.from([(cls << 6) | c | tagNum]);
     const out: number[] = [(cls << 6) | c | 0x1f];
     const parts: number[] = [];
     for (let n = tagNum; n > 0; n = Math.floor(n / 128)) parts.unshift(n % 128);
     if (!parts.length) parts.push(0);
     for (let i = 0; i < parts.length - 1; i++) out.push(parts[i] | 0x80);
     out.push(parts[parts.length - 1]);
-    return Uint8Array.from(out) as TRet<Uint8Array>;
+    return Uint8Array.from(out);
   },
-  meta: (n: TArg<BerRawNode>, budget: ASN1Budget, depth: number): BerNode => {
+  meta: (n: BerRawNode, budget: ASN1Budget, depth: number): BerNode => {
     takeASN1Budget(budget, depth);
     if (n.children) checkASN1Children(budget, n.children.length);
     return {
@@ -1356,7 +1326,7 @@ const _BER = {
       cons: n.cons,
     };
   },
-  buildRaw: (cls: number, tagNum: number, value: TArg<Uint8Array>): TRet<BerRawNode> =>
+  buildRaw: (cls: number, tagNum: number, value: Uint8Array): BerRawNode =>
     berRaw({
       tag: _BER.tag(cls, false, tagNum),
       len: DERLength.encode(value.length),
@@ -1368,23 +1338,23 @@ const _BER = {
       tagNum,
       cons: false,
     }),
-  len: (len: number, lenBytes: number): TRet<Uint8Array> => {
+  len: (len: number, lenBytes: number): Uint8Array<ArrayBuffer> => {
     if (!Number.isSafeInteger(len) || len < 0) throw new Error(`invalid BER length ${len}`);
     if (!Number.isSafeInteger(lenBytes) || lenBytes < 1)
       throw new Error(`invalid BER length-size ${lenBytes}`);
     if (lenBytes === 1) {
       if (len >= 0x80) throw new Error(`short BER length cannot encode ${len}`);
-      return Uint8Array.from([len]) as TRet<Uint8Array>;
+      return Uint8Array.from([len]);
     }
     const width = lenBytes - 1;
-    return Uint8Array.from([0x80 | width, ...lenBody(len, width, false)]) as TRet<Uint8Array>;
+    return Uint8Array.from([0x80 | width, ...lenBody(len, width, false)]);
   },
   node: (
-    n: TArg<BerRawNode>,
+    n: BerRawNode,
     meta: BerNode,
     budget: ASN1Budget,
     depth: number
-  ): TRet<Uint8Array> => {
+  ): Uint8Array<ArrayBuffer> => {
     takeASN1Budget(budget, depth);
     if (meta.cls !== n.cls || meta.tagNum !== n.tagNum)
       throw new Error(
@@ -1394,7 +1364,7 @@ const _BER = {
     if (!meta.cons) {
       const v = n.value;
       if (meta.indefinite) throw new Error('BER primitive cannot use indefinite length');
-      return concatBytes(...[tag, _BER.len(v.length, meta.lenBytes), v]) as TRet<Uint8Array>;
+      return concatBytes(...[tag, _BER.len(v.length, meta.lenBytes), v]);
     }
     const mm = meta.children || [];
     checkASN1Children(budget, mm.length);
@@ -1436,12 +1406,10 @@ const _BER = {
       throw new Error('BER child shape mismatch');
     const body = concatBytes(...srcChildren.map((c, i) => _BER.node(c, mm[i], budget, depth + 1)));
     if (meta.indefinite)
-      return concatBytes(
-        ...[tag, Uint8Array.from([0x80]), body, Uint8Array.from([0x00, 0x00])]
-      ) as TRet<Uint8Array>;
-    return concatBytes(...[tag, _BER.len(body.length, meta.lenBytes), body]) as TRet<Uint8Array>;
+      return concatBytes(...[tag, Uint8Array.from([0x80]), body, Uint8Array.from([0x00, 0x00])]);
+    return concatBytes(...[tag, _BER.len(body.length, meta.lenBytes), body]);
   },
-  decode: (src: TArg<Uint8Array>, opts: { allowBER?: boolean } = {}): TRet<BERDoc> => {
+  decode: (src: Uint8Array, opts: { allowBER?: boolean } = {}): BERDoc => {
     const allowBER = !!opts.allowBER;
     const nodes: BerNode[] = [];
     const der: Uint8Array[] = [];
@@ -1454,9 +1422,9 @@ const _BER = {
       der.push(n.der);
       pos = n.pos;
     }
-    return { nodes, der: concatBytes(...der) } as TRet<BERDoc>;
+    return { nodes, der: concatBytes(...der) };
   },
-  encode: (nodes: BerNode[], der: TArg<Uint8Array>): TRet<Uint8Array> => {
+  encode: (nodes: BerNode[], der: Uint8Array): Uint8Array<ArrayBuffer> => {
     const rawNodes: BerRawNode[] = [];
     const parseBudget = asn1Budget();
     let pos = 0;
@@ -1467,11 +1435,9 @@ const _BER = {
     }
     if (rawNodes.length !== nodes.length) throw new Error('BER root node count mismatch');
     const nodeBudget = asn1Budget();
-    return concatBytes(
-      ...rawNodes.map((n, i) => _BER.node(n, nodes[i], nodeBudget, 1))
-    ) as TRet<Uint8Array>;
+    return concatBytes(...rawNodes.map((n, i) => _BER.node(n, nodes[i], nodeBudget, 1)));
   },
-  normalize: (src: TArg<Uint8Array>, opts: { allowBER?: boolean } = {}): TRet<Uint8Array> => {
+  normalize: (src: Uint8Array, opts: { allowBER?: boolean } = {}): Uint8Array<ArrayBuffer> => {
     const allowBER = !!opts.allowBER;
     const out: Uint8Array[] = [];
     const budget = asn1Budget();
@@ -1481,18 +1447,18 @@ const _BER = {
       out.push(n.der);
       pos = n.pos;
     }
-    return concatBytes(...out) as TRet<Uint8Array>;
+    return concatBytes(...out);
   },
 } as const;
 /** BER decoder/encoder used to normalize supported BER input to DER. */
-export const BER: TRet<BERPub> = /* @__PURE__ */ deepFreeze({
-  view: (src: TArg<Uint8Array>, opts: BEROpts = {}): TRet<BERDoc> =>
-    _BER.decode(src, { allowBER: !!opts.allowBER }) as TRet<BERDoc>,
+export const BER: BERPub = /* @__PURE__ */ deepFreeze({
+  view: (src: Uint8Array, opts: BEROpts = {}): BERDoc =>
+    _BER.decode(src, { allowBER: !!opts.allowBER }),
   decode: _BER.decode,
   encode: _BER.encode,
   normalize: _BER.normalize,
-}) as unknown as TRet<BERPub>;
+});
 /** DER helpers. */
-export const DER: TRet<DERPub> = /* @__PURE__ */ deepFreeze({
+export const DER: DERPub = /* @__PURE__ */ deepFreeze({
   length: DERLength,
-}) as unknown as TRet<DERPub>;
+});

@@ -7,7 +7,7 @@ import { hmac } from '@noble/hashes/hmac.js';
 import { sha1 } from '@noble/hashes/legacy.js';
 import { sha256, sha512 } from '@noble/hashes/sha2.js';
 import { abytes, anumber } from '@noble/hashes/utils.js';
-import { base32, type TArg, type TRet } from '@scure/base';
+import { base32 } from '@scure/base';
 import { U32BE, U64BE, utils as packedUtils } from 'micro-packed';
 import { astring } from './utils.ts';
 
@@ -31,15 +31,15 @@ function assertOtpDigits(digits: number, name: string): number {
     throw new RangeError(`OTP: ${name} must be an integer from 6 to 16`);
   return value;
 }
-function assertOtpSecret(secret: TArg<Uint8Array>, name: string): TRet<Uint8Array> {
-  const bytes = abytes(secret, undefined, name);
+function assertOtpSecret<T extends Uint8Array>(secret: T, name: string): T {
+  abytes(secret, undefined, name);
   // RFC 4226 §4 requires HOTP shared secrets to be at least 128 bits and
   // recommends 160 bits. TOTP inherits HOTP's construction.
-  if (bytes.length < OTP_MIN_SECRET_BYTES)
+  if (secret.length < OTP_MIN_SECRET_BYTES)
     throw new RangeError(`OTP: ${name} must contain at least 128 bits`);
-  return bytes;
+  return secret;
 }
-function parseSecret(secret: string): TRet<Uint8Array> {
+function parseSecret(secret: string): Uint8Array<ArrayBuffer> {
   // Accept common OTP secrets without RFC 4648 padding by normalizing to
   // uppercase and restoring the missing '=' suffix before strict base32 decode.
   const len = Math.ceil(secret.length / 8) * 8;
@@ -59,10 +59,10 @@ function parseSecret(secret: string): TRet<Uint8Array> {
  * totp(opts, 0);
  * ```
  */
-export function parse(otp: string): TRet<OTPOpts> {
+export function parse(otp: string): OTPOpts & { secret: Uint8Array<ArrayBuffer> } {
   otp = astring(otp, 'otp');
   const opts = {
-    secret: Uint8Array.of() as Uint8Array,
+    secret: Uint8Array.of() as Uint8Array<ArrayBuffer>,
     algorithm: 'sha1',
     digits: 6,
     interval: 30,
@@ -102,7 +102,7 @@ export function parse(otp: string): TRet<OTPOpts> {
   } else {
     opts.secret = parseSecret(otp);
   }
-  return opts as TRet<OTPOpts>;
+  return opts;
 }
 
 /**
@@ -117,7 +117,7 @@ export function parse(otp: string): TRet<OTPOpts> {
  * buildURL(opts);
  * ```
  */
-export function buildURL(opts: TArg<OTPOpts>): string {
+export function buildURL(opts: OTPOpts): string {
   if (!packedUtils.isPlainObject(opts))
     throw new TypeError('"opts" expected object, got type=' + typeof opts);
   opts.algorithm = astring(opts.algorithm, 'opts.algorithm');
@@ -147,7 +147,7 @@ export function buildURL(opts: TArg<OTPOpts>): string {
  * hotp(opts, 0);
  * ```
  */
-export function hotp(opts: TArg<OTPOpts>, counter: number | bigint): string {
+export function hotp(opts: OTPOpts, counter: number | bigint): string {
   if (!packedUtils.isPlainObject(opts))
     throw new TypeError('"opts" expected object, got type=' + typeof opts);
   opts.algorithm = astring(opts.algorithm, 'opts.algorithm');
@@ -183,7 +183,7 @@ export function hotp(opts: TArg<OTPOpts>, counter: number | bigint): string {
  * totp(opts, 0);
  * ```
  */
-export function totp(opts: TArg<OTPOpts>, ts: number = Date.now()): string {
+export function totp(opts: OTPOpts, ts: number = Date.now()): string {
   if (!packedUtils.isPlainObject(opts))
     throw new TypeError('"opts" expected object, got type=' + typeof opts);
   anumber(opts.interval, 'opts.interval');

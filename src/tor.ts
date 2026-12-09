@@ -5,7 +5,7 @@
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha3_256 } from '@noble/hashes/sha3.js';
-import { abytes, concatBytes, type TArg, type TRet } from '@noble/hashes/utils.js';
+import { abytes, concatBytes } from '@noble/hashes/utils.js';
 import { base32, base64, utf8 } from '@scure/base';
 import { astring } from './utils.ts';
 
@@ -40,7 +40,7 @@ function formatPublicKeyUnchecked(pubBytes: Uint8Array): string {
  * formatPublicKey(getKeys(seed).publicKeyBytes);
  * ```
  */
-export function formatPublicKey(pubBytes: TArg<Uint8Array>): string {
+export function formatPublicKey(pubBytes: Uint8Array): string {
   // BIP-0155 Appendix B / ZIP-0155 "Tor v3 address encoding" fix PUBKEY at 32
   // bytes and encode `PUBKEY || CHECKSUM || VERSION`.
   pubBytes = abytes(pubBytes, 32, 'public key');
@@ -62,7 +62,7 @@ export function formatPublicKey(pubBytes: TArg<Uint8Array>): string {
  * parseAddress(getKeys(seed).publicKey);
  * ```
  */
-export function parseAddress(address: string): TRet<Uint8Array> {
+export function parseAddress(address: string): Uint8Array<ArrayBuffer> {
   address = astring(address, 'address');
   if (!address.endsWith('.onion')) throw new Error('Address must end with .onion');
   const addr = base32.decode(address.replace(/\.onion$/, '').toUpperCase());
@@ -89,11 +89,11 @@ export function parseAddress(address: string): TRet<Uint8Array> {
  * getKeys(seed).publicKey;
  * ```
  */
-export function getKeys(seed: TArg<Uint8Array>): TRet<{
-  publicKeyBytes: Uint8Array;
+export function getKeys(seed: Uint8Array): {
+  publicKeyBytes: Uint8Array<ArrayBuffer>;
   publicKey: string;
   privateKey: string;
-}> {
+} {
   // The Tor bundle is one extended Ed25519 derivation: `pointBytes` become the
   // onion public key, while `head || prefix` becomes the exported
   // `ED25519-V3:` private-key payload.
