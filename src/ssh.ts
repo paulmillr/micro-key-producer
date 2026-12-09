@@ -6,14 +6,7 @@
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { equalBytes } from '@noble/curves/utils.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import {
-  abytes,
-  anumber,
-  concatBytes,
-  randomBytes,
-  type TArg,
-  type TRet,
-} from '@noble/hashes/utils.js';
+import { abytes, anumber, concatBytes, randomBytes } from '@noble/hashes/utils.js';
 import { ascii, base64 } from '@scure/base';
 import * as P from 'micro-packed';
 import { astring, base64armor, deepFreeze } from './utils.ts';
@@ -46,9 +39,7 @@ export const SSHString: P.CoderType<string> = /* @__PURE__ */ deepFreeze(
 // including NUL bytes and other non-text octets, so keep this helper separate
 // from SSHString's UTF-8 text boundary.
 const SSHBufRaw: P.CoderType<Uint8Array> = /* @__PURE__ */ P.bytes(P.U32BE);
-export const SSHBuf: TRet<P.CoderType<Uint8Array>> = /* @__PURE__ */ deepFreeze(
-  SSHBufRaw as unknown as TRet<P.CoderType<Uint8Array>>
-);
+export const SSHBuf: P.CoderType<Uint8Array> = /* @__PURE__ */ deepFreeze(SSHBufRaw);
 /**
  * SSH key-type tag coder for `ssh-ed25519`.
  * @example
@@ -96,9 +87,7 @@ const PublicKeyChecked: P.CoderType<PublicKeyValue> = /* @__PURE__ */ P.validate
     return data;
   }
 );
-export const PublicKey: TRet<P.CoderType<PublicKeyValue>> = /* @__PURE__ */ deepFreeze(
-  PublicKeyChecked as unknown as TRet<P.CoderType<PublicKeyValue>>
-);
+export const PublicKey: P.CoderType<PublicKeyValue> = /* @__PURE__ */ deepFreeze(PublicKeyChecked);
 
 type PrivateKeyValue = P.StructInput<{
   check1: Uint8Array;
@@ -119,9 +108,9 @@ const PrivateKeyRaw: P.CoderType<PrivateKeyValue> = /* @__PURE__ */ P.struct({
   privKey: SSHBufRaw,
   comment: SSHString,
 });
-const privateKeyPadding = (len: number): TRet<Uint8Array> => {
+const privateKeyPadding = (len: number): Uint8Array<ArrayBuffer> => {
   const padLen = (8 - (len % 8)) % 8;
-  return Uint8Array.from({ length: padLen }, (_, i) => i + 1) as TRet<Uint8Array>;
+  return Uint8Array.from({ length: padLen }, (_, i) => i + 1);
 };
 const PrivateKeyChecked: P.CoderType<PrivateKeyValue> = /* @__PURE__ */ P.validate(
   PrivateKeyRaw,
@@ -214,7 +203,7 @@ const AuthDataRaw: P.CoderType<AuthDataValue> = /* @__PURE__ */ P.struct({
 // RFC 4252 §5 fixes USERAUTH_REQUEST=50 and requires the service/method names
 // to be US-ASCII; RFC 4252 §7 fixes signed publickey auth to "publickey" and TRUE.
 /** SSH agent user-auth request coder. */
-export const AuthData: TRet<P.CoderType<AuthDataValue>> = /* @__PURE__ */ deepFreeze(
+export const AuthData: P.CoderType<AuthDataValue> = /* @__PURE__ */ deepFreeze(
   /* @__PURE__ */ P.validate(AuthDataRaw, (data) => {
     if (data.userAuthRequest !== 50)
       throw new Error('SSH AuthData: expected SSH_MSG_USERAUTH_REQUEST=50');
@@ -222,7 +211,7 @@ export const AuthData: TRet<P.CoderType<AuthDataValue>> = /* @__PURE__ */ deepFr
     if (data.auth !== 'publickey') throw new Error('SSH AuthData: expected method name publickey');
     if (data.haveSig !== 1) throw new Error('SSH AuthData: expected publickey signature flag TRUE');
     return data;
-  }) as unknown as TRet<P.CoderType<AuthDataValue>>
+  })
 );
 
 /** Decoded SSH agent authentication request. */
@@ -279,10 +268,8 @@ const PrivateExportSingle: P.CoderType<PrivateExportValue> = /* @__PURE__ */ P.v
   }
 );
 /** OpenSSH private-key armor coder. */
-export const PrivateExport: TRet<P.Coder<PrivateExportValue, string>> = /* @__PURE__ */ deepFreeze(
-  /* @__PURE__ */ base64armor('openssh private key', 70, PrivateExportSingle) as unknown as TRet<
-    P.Coder<PrivateExportValue, string>
-  >
+export const PrivateExport: P.Coder<PrivateExportValue, string> = /* @__PURE__ */ deepFreeze(
+  /* @__PURE__ */ base64armor('openssh private key', 70, PrivateExportSingle)
 );
 
 /**
@@ -300,7 +287,7 @@ export const PrivateExport: TRet<P.Coder<PrivateExportValue, string>> = /* @__PU
  * formatPublicKey(getKeys(seed).publicKeyBytes, 'alice@example.com');
  * ```
  */
-export function formatPublicKey(bytes: TArg<Uint8Array>, comment?: string): string {
+export function formatPublicKey(bytes: Uint8Array, comment?: string): string {
   bytes = abytes(bytes, 32, 'bytes');
   if (comment !== undefined) comment = astring(comment, 'comment');
   const blob = PublicKey.encode({ pubKey: bytes });
@@ -325,7 +312,7 @@ export function formatPublicKey(bytes: TArg<Uint8Array>, comment?: string): stri
  * getFingerprint(getKeys(seed).publicKeyBytes);
  * ```
  */
-export function getFingerprint(bytes: TArg<Uint8Array>): string {
+export function getFingerprint(bytes: Uint8Array): string {
   bytes = abytes(bytes, 32, 'bytes');
   const blob = PublicKey.encode({ pubKey: bytes });
   // OpenSSH fingerprints hash the SSH public-key blob, not the bare Ed25519
@@ -353,15 +340,15 @@ export function getFingerprint(bytes: TArg<Uint8Array>): string {
  * ```
  */
 export function getKeys(
-  privateKey: TArg<Uint8Array>,
+  privateKey: Uint8Array,
   comment?: string,
-  checkBytes: TArg<Uint8Array> = randomBytes(4)
-): TRet<{
-  publicKeyBytes: Uint8Array;
+  checkBytes: Uint8Array = randomBytes(4)
+): {
+  publicKeyBytes: Uint8Array<ArrayBuffer>;
   publicKey: string;
   fingerprint: string;
   privateKey: string;
-}> {
+} {
   privateKey = abytes(privateKey, 32, 'privateKey');
   if (comment !== undefined) comment = astring(comment, 'comment');
   checkBytes = abytes(checkBytes, 4, 'checkBytes');
@@ -414,31 +401,27 @@ export function getKeys(
  * });
  * ```
  */
-export function authSign(privateKey: TArg<Uint8Array>, data: TArg<AuthDataType>): TRet<Uint8Array> {
+export function authSign(privateKey: Uint8Array, data: AuthDataType): Uint8Array<ArrayBuffer> {
   privateKey = abytes(privateKey, 32, 'privateKey');
   if (!P.utils.isPlainObject(data))
     throw new TypeError('"data" expected object, got type=' + typeof data);
-  abytes((data as AuthDataType).nonce, undefined, 'data.nonce');
-  anumber((data as AuthDataType).userAuthRequest, 'data.userAuthRequest');
-  if ((data as AuthDataType).userAuthRequest !== 50)
+  abytes(data.nonce, undefined, 'data.nonce');
+  anumber(data.userAuthRequest, 'data.userAuthRequest');
+  if (data.userAuthRequest !== 50)
     throw new Error('"data.userAuthRequest" expected SSH_MSG_USERAUTH_REQUEST=50');
-  (data as AuthDataType).user = astring((data as AuthDataType).user, 'data.user');
-  (data as AuthDataType).conn = astring((data as AuthDataType).conn, 'data.conn');
-  (data as AuthDataType).auth = astring((data as AuthDataType).auth, 'data.auth');
-  if ((data as AuthDataType).auth !== 'publickey')
-    throw new Error('"data.auth" expected method name publickey');
-  anumber((data as AuthDataType).haveSig, 'data.haveSig');
-  if ((data as AuthDataType).haveSig !== 1)
-    throw new Error('"data.haveSig" expected publickey signature flag TRUE');
-  if (!P.utils.isPlainObject((data as AuthDataType).pubKey))
-    throw new TypeError(
-      '"data.pubKey" expected object, got type=' + typeof (data as AuthDataType).pubKey
-    );
-  abytes((data as AuthDataType).pubKey.pubKey, 32, 'data.pubKey.pubKey');
+  data.user = astring(data.user, 'data.user');
+  data.conn = astring(data.conn, 'data.conn');
+  data.auth = astring(data.auth, 'data.auth');
+  if (data.auth !== 'publickey') throw new Error('"data.auth" expected method name publickey');
+  anumber(data.haveSig, 'data.haveSig');
+  if (data.haveSig !== 1) throw new Error('"data.haveSig" expected publickey signature flag TRUE');
+  if (!P.utils.isPlainObject(data.pubKey))
+    throw new TypeError('"data.pubKey" expected object, got type=' + typeof data.pubKey);
+  abytes(data.pubKey.pubKey, 32, 'data.pubKey.pubKey');
   // This helper returns the naked 64-byte RFC 8032 Ed25519 signature over the
   // encoded auth payload. Callers that need the SSH wire signature wrapper must
   // add `string "ssh-ed25519"` plus `string signature` themselves.
-  return ed25519.sign(AuthData.encode(data as AuthDataType), privateKey);
+  return ed25519.sign(AuthData.encode(data), privateKey);
 }
 
 export default getKeys;

@@ -32,15 +32,7 @@ import { hkdf } from '@noble/hashes/hkdf.js';
 import { md5, ripemd160, sha1 } from '@noble/hashes/legacy.js';
 import { sha224, sha256, sha384, sha512 } from '@noble/hashes/sha2.js';
 import { sha3_256, sha3_512 } from '@noble/hashes/sha3.js';
-import {
-  abytes,
-  concatBytes,
-  isBytes,
-  randomBytes,
-  type CHash,
-  type TArg,
-  type TRet,
-} from '@noble/hashes/utils.js';
+import { abytes, concatBytes, isBytes, randomBytes, type CHash } from '@noble/hashes/utils.js';
 import { hex, utf8 } from '@scure/base';
 import * as P from 'micro-packed';
 import { oidName } from './asn1.ts';
@@ -52,11 +44,11 @@ const _0n = /* @__PURE__ */ BigInt(0);
 const _1n = /* @__PURE__ */ BigInt(1);
 function runAesCfb(
   keyLen: number,
-  data: TArg<Bytes>,
-  key: TArg<Bytes>,
-  iv: TArg<Bytes>,
+  data: Bytes,
+  key: Bytes,
+  iv: Bytes,
   decrypt = false
-): TRet<Bytes> {
+): Uint8Array<ArrayBuffer> {
   // NOTE: we need to validate key length here since file can be malformed
   if (keyLen !== key.length * 8) throw new Error('aes-cfb: wrong key length');
   if (iv.length !== 16) throw new Error('aes-cfb: wrong IV');
@@ -73,14 +65,13 @@ function runAesCfb(
   keyCopy.fill(0);
   ivCopy.fill(0);
   dataCopy.fill(0);
-  return res as TRet<Bytes>;
+  return res;
 }
 
 function createAesCfb(len: number) {
   return {
-    encrypt: (plaintext: TArg<Bytes>, key: TArg<Bytes>, iv: TArg<Bytes>) =>
-      runAesCfb(len, plaintext, key, iv),
-    decrypt: (ciphertext: TArg<Bytes>, key: TArg<Bytes>, iv: TArg<Bytes>) =>
+    encrypt: (plaintext: Bytes, key: Bytes, iv: Bytes) => runAesCfb(len, plaintext, key, iv),
+    decrypt: (ciphertext: Bytes, key: Bytes, iv: Bytes) =>
       runAesCfb(len, ciphertext, key, iv, true),
   };
 }
@@ -140,14 +131,14 @@ export const mpi: P.CoderType<bigint> = /* @__PURE__ */ deepFreeze(
  * opaquempi.encode(new Uint8Array([1, 2]));
  * ```
  */
-export const opaquempi: TRet<P.CoderType<Uint8Array>> = /* @__PURE__ */ deepFreeze(
+export const opaquempi: P.CoderType<Uint8Array> = /* @__PURE__ */ deepFreeze(
   /* @__PURE__ */ P.prefix(
     /* @__PURE__ */ P.apply(P.U16BE, {
       encode: (bitLen: number): number => (bitLen + 7) >>> 3,
       decode: (len: number): number => len * 8,
     }),
     /* @__PURE__ */ P.bytes(null)
-  ) as unknown as TRet<P.CoderType<Uint8Array>>
+  )
 );
 
 const openPGPLen = (name: string, twoOctetFirstMax: number): P.CoderType<number> => {
@@ -436,8 +427,7 @@ type V6SymmetricKeyEncryptedSessionKeyPacketType = {
   tag: Bytes;
 };
 type SymmetricKeyEncryptedSessionKeyPacketType =
-  | V4SymmetricKeyEncryptedSessionKeyPacketType
-  | V6SymmetricKeyEncryptedSessionKeyPacketType;
+  V4SymmetricKeyEncryptedSessionKeyPacketType | V6SymmetricKeyEncryptedSessionKeyPacketType;
 const V6SymmetricKeyEncryptedSessionKeyPacketBody: P.CoderType<
   Omit<V6SymmetricKeyEncryptedSessionKeyPacketType, 'version'>
 > = /* @__PURE__ */ P.apply(
@@ -616,8 +606,7 @@ const PubKeyPacketCoder: P.CoderType<PubKeyPacketType> = /* @__PURE__ */ deepFre
     }
   )
 );
-export const PubKeyPacket: TRet<P.CoderType<PubKeyPacketType>> =
-  PubKeyPacketCoder as unknown as TRet<P.CoderType<PubKeyPacketType>>;
+export const PubKeyPacket: P.CoderType<PubKeyPacketType> = PubKeyPacketCoder;
 
 // Raw unencrypted secret-key payload bytes; checksum verification and
 // MPI-vs-opaque-MPI interpretation live in `createPrivKey()` /
@@ -1219,7 +1208,7 @@ const SignatureHeadRaw: P.CoderType<SignatureHeadType> = /* @__PURE__ */ P.apply
 });
 const validateFingerprintSubpacketVersions = (
   version: undefined | 6,
-  subpackets: TArg<SignatureSubpacketType[]>
+  subpackets: SignatureSubpacketType[]
 ) => {
   for (const subpacket of subpackets) {
     if (subpacket.TAG !== 'issuerFingerprint' && subpacket.TAG !== 'intendedRecipientFingerprint')
@@ -1230,7 +1219,7 @@ const validateFingerprintSubpacketVersions = (
       throw new Error('PGP.Signature: fingerprint subpacket version mismatch');
   }
 };
-const validateSignatureHead = (head: TArg<SignatureHeadType>) => {
+const validateSignatureHead = (head: SignatureHeadType) => {
   // RFC 4880 §5.2.3.4 and RFC 9580 §5.2.3.11 require Signature Creation
   // Time in the hashed area. GnuPG 2.4.7 verifies missing-SCT signatures
   // for compatibility but does not generate them, so keep this parser strict.
@@ -1544,14 +1533,14 @@ const EXPBIAS6 = (count: number) => (16 + (count & 15)) << ((count >> 4) + 6);
 function deriveKey(
   hash: string,
   len: number,
-  password: TArg<Bytes>,
-  salt?: TArg<Bytes>,
+  password: Bytes,
+  salt?: Bytes,
   count?: number
-): TRet<Bytes> {
+): Uint8Array<ArrayBuffer> {
   // Important: there is difference between zero and empty count
   count = count === undefined ? 0 : EXPBIAS6(count);
   const data = salt ? concatBytes(salt, password) : password;
-  let out: Uint8Array = Uint8Array.of();
+  let out: Uint8Array<ArrayBuffer> = Uint8Array.of();
   const hashC = Hash[hash];
   if (!hashC) throw new Error('PGP.deriveKey: unknown hash');
   const rounds = Math.ceil(len / hashC.outputLen);
@@ -1559,7 +1548,7 @@ function deriveKey(
     const h = hashC.create();
     // prefix
     if (r > 0) h.update(new Uint8Array(r));
-    for (let c = Math.max(count, data.length); c > 0; ) {
+    for (let c = Math.max(count, data.length); c > 0;) {
       const take = Math.min(c, data.length);
       h.update(data.subarray(0, take));
       c -= take;
@@ -1568,12 +1557,11 @@ function deriveKey(
     // multiple hash outputs left-to-right when one digest is shorter than the key.
     out = concatBytes(out, h.digest());
   }
-  return out.subarray(0, len) as TRet<Bytes>;
+  return out.subarray(0, len);
 }
-function deriveS2KKey(S2K: TArg<S2KType>, len: number, password: TArg<Bytes>): TRet<Bytes> {
-  const s2kRaw = S2K as S2KType;
-  if (s2kRaw.TAG === 'argon2') {
-    const { salt, t, p, encodedM } = validateArgon2S2K(s2kRaw.data);
+function deriveS2KKey(S2K: S2KType, len: number, password: Bytes): Uint8Array<ArrayBuffer> {
+  if (S2K.TAG === 'argon2') {
+    const { salt, t, p, encodedM } = validateArgon2S2K(S2K.data);
     // RFC 9580 §3.7.1.4 invokes Argon2id with passphrase P, salt S,
     // t/p, memory m=2^encoded_m KiB, version 0x13, and output length T.
     return argon2id(password, salt, {
@@ -1582,9 +1570,9 @@ function deriveS2KKey(S2K: TArg<S2KType>, len: number, password: TArg<Bytes>): T
       m: 2 ** encodedM,
       version: 0x13,
       dkLen: len,
-    }) as TRet<Bytes>;
+    });
   }
-  const s2k = s2kRaw.data;
+  const s2k = S2K.data;
   return deriveKey(
     s2k.hash,
     len,
@@ -1623,22 +1611,22 @@ const hashPubKey: P.CoderType<PubKeyPacketType> = /* @__PURE__ */ P.apply<
     }) as P.UnwrapCoder<typeof hashPubKeyRaw>,
 });
 
-const publicKeyFingerprint = (packet: TArg<PubKeyPacketType>): string =>
+const publicKeyFingerprint = (packet: PubKeyPacketType): string =>
   hex.encode(
     packet.version === 6 ? sha256(hashPubKey.encode(packet)) : sha1(hashPubKey.encode(packet))
   );
 
-const ed25519PublicKey = (packet: TArg<PubKeyPacketType>): TRet<Bytes> => {
+const ed25519PublicKey = (packet: PubKeyPacketType): Bytes => {
   if (packet.version === 6) {
     if (packet.algo.TAG !== 'Ed25519')
       throw new Error('PGP public-key packet is not an Ed25519 signing key');
-    return abytes(packet.algo.data.pub, 32, 'publicKey') as TRet<Bytes>;
+    return abytes(packet.algo.data.pub, 32, 'publicKey');
   }
   if (packet.algo.TAG !== 'EdDSA' || packet.algo.data.curve !== 'ed25519')
     throw new Error('PGP public-key packet is not an Ed25519 signing key');
   const prefixed = numberToBytesBE(packet.algo.data.pub, 33);
   if (prefixed[0] !== 0x40) throw new Error('PGP Ed25519 public key has invalid legacy prefix');
-  return prefixed.subarray(1) as TRet<Bytes>;
+  return prefixed.subarray(1);
 };
 
 type HashUserData = { user: string };
@@ -1666,10 +1654,10 @@ const hashSubKeyCert: P.CoderType<SubKeyCertData> = /* @__PURE__ */ P.struct({
 type SignatureData = SelfCertData | PubKeyPacketType | SubKeyCertData | Bytes | string;
 
 function hashSignature(
-  head: TArg<SignatureHeadType>,
-  data: TArg<SignatureData>,
-  salt?: TArg<Bytes>
-): TRet<Bytes> {
+  head: SignatureHeadType,
+  data: SignatureData,
+  salt?: Bytes
+): Uint8Array<ArrayBuffer> {
   const hashC = Hash[head.hash];
   if (!hashC) throw new Error('PGP.hashSignature: unknown hash');
   const h = hashC.create();
@@ -1704,11 +1692,11 @@ function hashSignature(
   h.update(sigData)
     .update(Uint8Array.from([head.version === 6 ? 6 : 4, 0xff]))
     .update(P.U32BE.encode(sigData.length));
-  return h.digest() as TRet<Bytes>;
+  return h.digest();
 }
 
 // https://datatracker.ietf.org/doc/html/rfc4880#section-6.1
-function crc24(data: TArg<Bytes>) {
+function crc24(data: Bytes): Uint8Array<ArrayBuffer> {
   let crc = 0xb704ce;
   for (let i = 0; i < data.length; i++) {
     crc ^= data[i] << 16;
@@ -1877,8 +1865,7 @@ const PacketCoder: P.CoderType<Packet> = /* @__PURE__ */ (() => {
     padding: P.bytes(null),
   };
   return P.wrap({
-    encodeStream: (w: P.Writer, value: TArg<Packet>) => {
-      const packet = value as Packet;
+    encodeStream: (w: P.Writer, packet: Packet) => {
       const coder = PacketTags[packet.TAG] as P.CoderType<Packet['data']>;
       if (!coder) throw new Error(`PGP.Packet: unsupported packet tag=${packet.TAG}`);
       const data = coder.encode(packet.data);
@@ -1917,7 +1904,7 @@ const PacketCoder: P.CoderType<Packet> = /* @__PURE__ */ (() => {
       LegacyPacketLen[lenType].encodeStream(w, data.length);
       w.bytes(data);
     },
-    decodeStream: (r: P.Reader): TRet<Packet> => {
+    decodeStream: (r: P.Reader): Packet => {
       const { tag, lenType, newFormat } = head.decodeStream(r);
       let body: Bytes;
       let partialLengths: number[] | undefined;
@@ -1964,9 +1951,9 @@ const PacketCoder: P.CoderType<Packet> = /* @__PURE__ */ (() => {
       // decoded header form so RFC packet vectors can re-encode byte-for-byte.
       if (newFormat) packet.newFormat = true;
       if (partialLengths) packet.partialLengths = partialLengths;
-      return packet as TRet<Packet>;
+      return packet;
     },
-  }) as unknown as P.CoderType<Packet>;
+  });
 })();
 
 const V2SEIPD = /* @__PURE__ */ P.validate(
@@ -2009,21 +1996,20 @@ const unsupportedAEAD = (aead: string): Error | undefined => {
 };
 const aeadDecrypt = (
   aead: string,
-  key: TArg<Bytes>,
-  nonce: TArg<Bytes>,
-  aad: TArg<Bytes>,
-  data: TArg<Bytes>
-): TRet<Bytes> => {
+  key: Bytes,
+  nonce: Bytes,
+  aad: Bytes,
+  data: Bytes
+): Uint8Array<ArrayBuffer> => {
   const unsupported = unsupportedAEAD(aead);
   if (unsupported) throw unsupported;
-  if (aead === 'GCM') return gcm(key, nonce, aad).decrypt(data) as TRet<Bytes>;
+  if (aead === 'GCM') return gcm(key, nonce, aad).decrypt(data);
   throw new Error(`PGP.AEAD: unknown mode=${aead}`);
 };
 function decryptV6PKESK(
-  secretKey: TArg<Bytes>,
-  packet: TArg<PublicKeyEncryptedSessionKeyPacketType>
-): TRet<Bytes> {
-  const pkesk = packet as PublicKeyEncryptedSessionKeyPacketType;
+  secretKey: Bytes,
+  pkesk: PublicKeyEncryptedSessionKeyPacketType
+): Uint8Array<ArrayBuffer> {
   if (pkesk.version !== 6) throw new Error('PGP.PKESK: expected v6 packet');
   if (pkesk.algo !== 'X25519') throw new Error(`PGP.PKESK: unsupported algorithm=${pkesk.algo}`);
   if (secretKey.length !== 32) throw new Error('PGP.PKESK: expected 32-byte X25519 secret key');
@@ -2036,13 +2022,12 @@ function decryptV6PKESK(
   // then unwraps the session key with RFC 3394 AES-128 key wrap.
   const ikm = concatBytes(pkesk.ephemeral, recipient, shared);
   const kek = hkdf(sha256, ikm, undefined, utf8.decode('OpenPGP X25519'), 16);
-  return aeskw(kek).decrypt(pkesk.encryptedSessionKey) as TRet<Bytes>;
+  return aeskw(kek).decrypt(pkesk.encryptedSessionKey);
 }
 function decryptV6SKESK(
-  password: TArg<Bytes>,
-  packet: TArg<V6SymmetricKeyEncryptedSessionKeyPacketType>
-): TRet<Bytes> {
-  const skesk = packet as V6SymmetricKeyEncryptedSessionKeyPacketType;
+  password: Bytes,
+  skesk: V6SymmetricKeyEncryptedSessionKeyPacketType
+): Uint8Array<ArrayBuffer> {
   if (skesk.version !== 6) throw new Error('PGP.SKESK: expected v6 packet');
   const keyLen = EncryptionKeySize[skesk.enc];
   if (!keyLen) throw new Error(`PGP.SKESK: unsupported cipher=${skesk.enc}`);
@@ -2062,7 +2047,7 @@ function decryptV6SKESK(
     concatBytes(skesk.encryptedSessionKey, skesk.tag)
   );
 }
-function decryptV2SEIPD(sessionKey: TArg<Bytes>, data: TArg<Bytes>): TRet<Packet[]> {
+function decryptV2SEIPD(sessionKey: Bytes, data: Bytes): Packet[] {
   const packet = V2SEIPD.decode(data);
   const keyLen = EncryptionKeySize[packet.enc];
   if (!keyLen) throw new Error(`PGP.SEIPD: unsupported cipher=${packet.enc}`);
@@ -2099,7 +2084,7 @@ function decryptV2SEIPD(sessionKey: TArg<Bytes>, data: TArg<Bytes>): TRet<Packet
     finalTag
   );
   if (final.length) throw new Error('PGP.SEIPD: invalid final tag plaintext');
-  return StreamCoder.decode(clear) as TRet<Packet[]>;
+  return StreamCoder.decode(clear);
 }
 
 /**
@@ -2114,9 +2099,7 @@ function decryptV2SEIPD(sessionKey: TArg<Bytes>, data: TArg<Bytes>): TRet<Packet
 const StreamCoder: P.CoderType<Packet[]> = /* @__PURE__ */ deepFreeze(
   /* @__PURE__ */ P.array(null, PacketCoder)
 );
-export const Stream: TRet<P.CoderType<Packet[]>> = StreamCoder as unknown as TRet<
-  P.CoderType<Packet[]>
->;
+export const Stream: P.CoderType<Packet[]> = StreamCoder;
 export const __TESTS: {
   PacketHead: P.CoderType<PacketHeadType>;
   SignatureHead: typeof SignatureHead;
@@ -2147,22 +2130,18 @@ export const __TESTS: {
 // RFC 9580 §5.2.3.3.1 / RFC 8032 §3.3: Ed25519Legacy signatures are exactly
 // two 32-octet chunks, R and S, before OpenPGP packet-specific MPI framing.
 const EDSIGN = /* @__PURE__ */ P.array(2, P.U256BE);
-const ed25519Digest = (hash: TArg<Bytes>): TRet<Bytes> => {
+const ed25519Digest = <T extends Bytes>(hash: T): T => {
   // RFC 9580 §5.2.3.3 requires Ed25519Legacy digests to be at least
   // fsize=32 octets, and §5.2.3.4 says Ed25519 verifiers MUST reject
   // hashes smaller than 256 bits. GnuPG 2.4.7 accepts explicit SHA-1/
   // SHA-224 downgrades, but normal GPG commit signing uses SHA-512, so
   // keep the RFC boundary here.
   if (hash.length < 32) throw new Error(`PGP.Ed25519: expected digest >= 32 bytes`);
-  return hash as TRet<Bytes>;
+  return hash;
 };
-const verifyEd25519Strict = (
-  signature: TArg<Bytes>,
-  message: TArg<Bytes>,
-  publicKey: TArg<Bytes>
-): boolean => {
+const verifyEd25519Strict = (signature: Bytes, message: Bytes, publicKey: Bytes): boolean => {
   try {
-    const point = ed25519.Point.fromBytes(publicKey as Bytes, false);
+    const point = ed25519.Point.fromBytes(publicKey, false);
     if (point.isSmallOrder() || !point.isTorsionFree()) return false;
   } catch {
     return false;
@@ -2170,10 +2149,10 @@ const verifyEd25519Strict = (
   return ed25519.verify(signature, message, publicKey, { zip215: false });
 };
 function signData(
-  head: TArg<SignatureHeadType>,
-  unhashed: TArg<SignatureSubpacketType[]>,
-  data: TArg<SignatureData>,
-  privateKey: TArg<Bytes>
+  head: SignatureHeadType,
+  unhashed: SignatureSubpacketType[],
+  data: SignatureData,
+  privateKey: Bytes
 ): SignatureType {
   // RFC 9580 §12.7 feeds the already-hashed packet digest verbatim into PureEdDSA.
   const hash = ed25519Digest(hashSignature(head, data));
@@ -2184,17 +2163,17 @@ function signData(
 
 type VerifyDataResult = {
   head: SignatureHeadType;
-  hashPrefix: Bytes;
-  hash: Bytes;
+  hashPrefix: Uint8Array<ArrayBuffer>;
+  hash: Uint8Array<ArrayBuffer>;
   verified: boolean;
 };
 function verifyData(
-  head: TArg<SignatureHeadType>,
-  data: TArg<SignatureData>,
-  sig: TArg<bigint[] | Bytes>,
-  publicKey: TArg<Bytes>,
-  salt?: TArg<Bytes>
-): TRet<VerifyDataResult> {
+  head: SignatureHeadType,
+  data: SignatureData,
+  sig: bigint[] | Bytes,
+  publicKey: Bytes,
+  salt?: Bytes
+): VerifyDataResult {
   const hash = hashSignature(head, data, salt);
   const hashPrefix = hash.subarray(0, 2);
   if (head.version === 6) {
@@ -2209,14 +2188,14 @@ function verifyData(
       hashPrefix,
       hash,
       verified: verifyEd25519Strict(sig, ed25519Digest(hash), publicKey),
-    } as TRet<VerifyDataResult>;
+    };
   }
   const checked = ed25519Digest(hash);
   const verified = verifyEd25519Strict(EDSIGN.encode(sig as bigint[]), checked, publicKey);
-  return { head, hashPrefix, hash, verified } as TRet<VerifyDataResult>;
+  return { head, hashPrefix, hash, verified };
 }
 
-function secretChecksum(data: TArg<Bytes>) {
+function secretChecksum(data: Bytes) {
   // Wow, third checksum algorithm in single spec!
   // Legacy secret-key packets use the plaintext byte sum mod 65536 for the 2-octet checksum form.
   let checksum = 0;
@@ -2226,28 +2205,28 @@ function secretChecksum(data: TArg<Bytes>) {
 }
 const fixedSecretBytes = (len: number): P.CoderType<bigint> =>
   /* @__PURE__ */ P.apply(/* @__PURE__ */ P.bytes(len), {
-    encode: (secret: TArg<Bytes>) => bytesToNumberBE(secret),
-    decode: (secret: bigint) => numberToBytesBE(secret, len) as TRet<Bytes>,
+    encode: (secret: Bytes) => bytesToNumberBE(secret),
+    decode: (secret: bigint): Uint8Array<ArrayBuffer> => numberToBytesBE(secret, len),
   });
 const fixedSecretMPI = (len: number): P.CoderType<bigint> =>
   /* @__PURE__ */ P.apply(
     /* @__PURE__ */ P.apply(opaquempi, {
-      encode: (payload: TArg<Bytes>): TRet<Bytes> => {
+      encode: (payload: Bytes): Uint8Array<ArrayBuffer> => {
         if (payload.length > len) throw new Error('PGP.secretKey: invalid fixed MPI payload');
         const res = new Uint8Array(len);
         res.set(payload, len - payload.length);
-        return res as TRet<Bytes>;
+        return res;
       },
-      decode: (secret: TArg<Bytes>): TRet<Bytes> => {
+      decode: (secret: Bytes): Uint8Array<ArrayBuffer> => {
         if (secret.length !== len) throw new Error('PGP.secretKey: invalid fixed MPI length');
         let start = 0;
         while (start < secret.length && secret[start] === 0) start++;
-        return secret.slice(start) as TRet<Bytes>;
+        return secret.slice(start);
       },
     }),
     {
-      encode: (secret: TArg<Bytes>) => bytesToNumberBE(secret),
-      decode: (secret: bigint) => numberToBytesBE(secret, len) as TRet<Bytes>,
+      encode: (secret: Bytes) => bytesToNumberBE(secret),
+      decode: (secret: bigint): Uint8Array<ArrayBuffer> => numberToBytesBE(secret, len),
     }
   );
 const secretPayload = (key: SecretKeyType): P.CoderType<bigint> => {
@@ -2278,21 +2257,20 @@ const secretPayload = (key: SecretKeyType): P.CoderType<bigint> => {
 // Plain secret-key packets checksum the canonical MPI bytes, so zero-valued
 // secrets here still depend on the shared MPI coder handling `0` correctly.
 const secretChecksumCoder = {
-  decode(key: SecretKeyType, secret: TArg<Bytes>) {
+  decode(key: SecretKeyType, secret: Bytes) {
     const [data, checksum] = [secret.slice(0, -2), P.U16BE.decode(secret.slice(-2))];
     let ourChecksum = secretChecksum(data);
     if (ourChecksum !== checksum)
       throw new Error('PGP.secretKey: wrong checksum for plain encoding');
     return secretPayload(key).decode(data);
   },
-  encode(secret: TArg<Bytes>) {
+  encode(secret: Bytes) {
     const encoded = mpi.encode(bytesToNumberBE(secret));
     return concatBytes(encoded, P.U16BE.encode(secretChecksum(encoded)));
   },
 };
 type SecretKeyPacketTag = 'secretKey' | 'secretSubkey';
-const checkV6S2KHash = (key: SecretKeyType, s2k_: TArg<S2KType>) => {
-  const s2k = s2k_ as S2KType;
+const checkV6S2KHash = (key: SecretKeyType, s2k: S2KType) => {
   if (key.pub.version !== 6 || s2k.TAG === 'argon2') return;
   const hash = s2k.data.hash;
   // RFC 9580 §9.5: implementations MUST NOT decrypt v6-or-later secrets
@@ -2323,7 +2301,7 @@ const checkV6S2KHash = (key: SecretKeyType, s2k_: TArg<S2KType>) => {
  */
 export function decodeSecretKey(
   password: string,
-  key: TArg<SecretKeyType>,
+  key: SecretKeyType,
   packetTag?: SecretKeyPacketTag
 ): bigint {
   password = astring(password, 'password');
@@ -2335,7 +2313,7 @@ export function decodeSecretKey(
   }
   if (!P.utils.isPlainObject(key))
     throw new TypeError('"key" expected object, got type=' + typeof key);
-  const secret = key as SecretKeyType;
+  const secret = key;
   if (!P.utils.isPlainObject(secret.pub))
     throw new TypeError('"key.pub" expected object, got type=' + typeof secret.pub);
   if (!P.utils.isPlainObject(secret.type))
@@ -2446,14 +2424,13 @@ const KEYGEN_SALT_LEN = { argon2: 16, legacy: 8 } as const;
 const KEYGEN_IV_LEN = { argon2: 12, legacy: 16 } as const;
 function createPrivKey(
   packetTag: SecretKeyPacketTag,
-  pub: TArg<PubKeyPacketType>,
-  key: TArg<Bytes>,
+  pubKey: PubKeyPacketType,
+  key: Bytes,
   password?: string,
-  salt?: TArg<Bytes>,
-  iv?: TArg<Bytes>,
+  salt?: Bytes,
+  iv?: Bytes,
   protection: KeyProtection = 'argon2'
 ): SecretKeyType {
-  const pubKey = pub as PubKeyPacketType;
   const enc = 'aes256';
   const aead = 'GCM';
   const keyLen = EncryptionKeySize[enc];
@@ -2535,10 +2512,8 @@ function createPrivKey(
  */
 // Keep the legacy version-4 public-key armor label and CRC24 footer on this
 // surface for byte-for-byte compatibility with the current emitted blocks.
-export const pubArmor: TRet<P.Coder<Packet[], string>> = /* @__PURE__ */ deepFreeze(
-  /* @__PURE__ */ base64armor('PGP PUBLIC KEY BLOCK', 64, StreamCoder, crc24) as unknown as TRet<
-    P.Coder<Packet[], string>
-  >
+export const pubArmor: P.Coder<Packet[], string> = /* @__PURE__ */ deepFreeze(
+  /* @__PURE__ */ base64armor('PGP PUBLIC KEY BLOCK', 64, StreamCoder, crc24)
 );
 /**
  * ASCII armor for PGP private key blocks.
@@ -2553,10 +2528,8 @@ export const pubArmor: TRet<P.Coder<Packet[], string>> = /* @__PURE__ */ deepFre
  */
 // Keep the legacy version-4 private-key armor label and CRC24 footer on this
 // surface for byte-for-byte compatibility with the current emitted blocks.
-export const privArmor: TRet<P.Coder<Packet[], string>> = /* @__PURE__ */ deepFreeze(
-  /* @__PURE__ */ base64armor('PGP PRIVATE KEY BLOCK', 64, StreamCoder, crc24) as unknown as TRet<
-    P.Coder<Packet[], string>
-  >
+export const privArmor: P.Coder<Packet[], string> = /* @__PURE__ */ deepFreeze(
+  /* @__PURE__ */ base64armor('PGP PRIVATE KEY BLOCK', 64, StreamCoder, crc24)
 );
 /**
  * ASCII armor for detached PGP signatures.
@@ -2571,10 +2544,8 @@ export const privArmor: TRet<P.Coder<Packet[], string>> = /* @__PURE__ */ deepFr
  */
 // Keep the legacy version-4 detached-signature armor label and CRC24 footer on
 // this surface for byte-for-byte compatibility with the current emitted blocks.
-export const sigArmor: TRet<P.Coder<Packet[], string>> = /* @__PURE__ */ deepFreeze(
-  /* @__PURE__ */ base64armor('PGP SIGNATURE', 64, StreamCoder, crc24) as unknown as TRet<
-    P.Coder<Packet[], string>
-  >
+export const sigArmor: P.Coder<Packet[], string> = /* @__PURE__ */ deepFreeze(
+  /* @__PURE__ */ base64armor('PGP SIGNATURE', 64, StreamCoder, crc24)
 );
 
 function validateDate(timestamp: number, title = 'timestamp', kind = 'PGP key creation time') {
@@ -2588,7 +2559,7 @@ function validateDate(timestamp: number, title = 'timestamp', kind = 'PGP key cr
     );
 }
 
-function getPublicPackets(edPriv: TArg<Bytes>, cvPriv: TArg<Bytes>, createdAt: number) {
+function getPublicPackets(edPriv: Bytes, cvPriv: Bytes, createdAt: number) {
   validateDate(createdAt, 'createdAt');
   // These legacy v4 packets use prefixed-native `0x40 || point` encodings for
   // Ed25519 / Curve25519, and the Curve25519 ECDH subkey keeps Table 30
@@ -2612,7 +2583,7 @@ function getPublicPackets(edPriv: TArg<Bytes>, cvPriv: TArg<Bytes>, createdAt: n
   return { edPubPacket, fingerprint, keyId, cvPubPacket };
 }
 
-function getCerts(edPriv: TArg<Bytes>, cvPriv: TArg<Bytes>, user: string, createdAt: number) {
+function getCerts(edPriv: Bytes, cvPriv: Bytes, user: string, createdAt: number) {
   // key settings same as in PGP to avoid fingerprinting since they are part of public key
   const preferredEncryptionAlgorithms = ['aes256', 'aes192', 'aes128', 'tripledes'];
   const preferredHashAlgorithms = ['sha512', 'sha384', 'sha256', 'sha224', 'sha1'];
@@ -2688,8 +2659,8 @@ function getCerts(edPriv: TArg<Bytes>, cvPriv: TArg<Bytes>, user: string, create
  * ```
  */
 export function formatPublic(
-  edPriv: TArg<Bytes>,
-  cvPriv: TArg<Bytes>,
+  edPriv: Bytes,
+  cvPriv: Bytes,
   user: string,
   createdAt: number
 ): string {
@@ -2731,8 +2702,8 @@ export function formatPublic(
  * ```
  */
 export function formatPrivate(
-  edPriv: TArg<Bytes>,
-  cvPriv: TArg<Bytes>,
+  edPriv: Bytes,
+  cvPriv: Bytes,
   user: string,
   password?: string,
   createdAt = 0,
@@ -2798,7 +2769,7 @@ export function formatPrivate(
  * ```
  */
 export function getKeyId(
-  edPrivKey: TArg<Bytes>,
+  edPrivKey: Bytes,
   createdAt = 0
 ): {
   edPubPacket: {
@@ -2860,7 +2831,7 @@ export function getKeyId(
  * ```
  */
 export function getKeys(
-  privKey: TArg<Bytes>,
+  privKey: Bytes,
   user: string,
   password?: string,
   createdAt = 0,
@@ -2925,7 +2896,7 @@ export default getKeys;
 //   });
 // };
 
-function detachedType(data: TArg<Bytes | string>) {
+function detachedType(data: Bytes | string) {
   if (!isBytes(data) && typeof data !== 'string')
     throw new TypeError('"data" expected Uint8Array or string, got type=' + typeof data);
   // Keep the API-level boundary simple: JS strings opt into canonical-text
@@ -2958,9 +2929,9 @@ export type SignDetachedOptions = {
  * ```
  */
 export function signDetached(
-  privateKey: TArg<Bytes>,
-  data: TArg<Bytes | string>,
-  options: TArg<SignDetachedOptions> = {}
+  privateKey: Bytes,
+  data: Bytes | string,
+  options: SignDetachedOptions = {}
 ): string {
   privateKey = abytes(privateKey, 32, 'privateKey');
   if (!P.utils.isPlainObject(options))
@@ -3016,9 +2987,9 @@ export type VerifyDetachedOptions = {
  */
 export function verifyDetached(
   signature: string,
-  data: TArg<Bytes | string>,
-  publicKey: TArg<Bytes | PubKeyPacketType>,
-  options: TArg<VerifyDetachedOptions> = {}
+  data: Bytes | string,
+  publicKey: Bytes | PubKeyPacketType,
+  options: VerifyDetachedOptions = {}
 ): boolean {
   signature = astring(signature, 'signature');
   if (!P.utils.isPlainObject(options))
@@ -3072,7 +3043,7 @@ export function verifyDetached(
 /** Parsed primary Ed25519 secret-key material from an armored OpenPGP private key. */
 export type ParsedPrivateKey = {
   /** Raw 32-byte Ed25519 private key seed extracted from the primary secret-key packet. */
-  privateKey: Bytes;
+  privateKey: Uint8Array<ArrayBuffer>;
   /** Primary key creation time as a UNIX timestamp in seconds. */
   created: number;
   /** Recomputed OpenPGP fingerprint for the extracted primary key. */
@@ -3080,7 +3051,7 @@ export type ParsedPrivateKey = {
   /** Low-64-bit OpenPGP key ID derived from the recomputed fingerprint. */
   keyId: string;
   /** Raw 32-byte Ed25519 public key derived from `privateKey`. */
-  publicKey: Bytes;
+  publicKey: Uint8Array<ArrayBuffer>;
   /** First User ID packet from the armored block, if present. NOT certification-validated. */
   user?: string;
 };
@@ -3110,7 +3081,7 @@ export async function parsePrivateKey(
   privateKey: string,
   // NOTE: we cannot just provide password as argument since private key can be unprotected
   getPassword?: () => Promise<string>
-): Promise<TRet<ParsedPrivateKey>> {
+): Promise<ParsedPrivateKey> {
   privateKey = astring(privateKey, 'privateKey');
   if (getPassword !== undefined && typeof getPassword !== 'function')
     throw new TypeError(
@@ -3149,5 +3120,5 @@ export async function parsePrivateKey(
     keyId,
     publicKey,
     user: userId ? userId.data : undefined,
-  } as TRet<ParsedPrivateKey>;
+  };
 }

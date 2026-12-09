@@ -4,7 +4,7 @@
  * @module
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
-import { abytes, concatBytes, type TArg, type TRet } from '@noble/hashes/utils.js';
+import { abytes, concatBytes } from '@noble/hashes/utils.js';
 // base36 yields raw lowercase digits without a multibase prefix; IPNS callers add
 // and remove the canonical leading `k` themselves.
 import { base32, base36, hex } from '@scure/base';
@@ -31,7 +31,7 @@ function assertStrongEd25519PublicKey(publicKey: Uint8Array): void {
  * formatPublicKey(parseAddress(getKeys(seed).base36));
  * ```
  */
-export function formatPublicKey(pubBytes: TArg<Uint8Array>): string {
+export function formatPublicKey(pubBytes: Uint8Array): string {
   pubBytes = abytes(pubBytes, undefined, 'pubBytes');
   // Re-encode already-validated libp2p-key bytes into canonical `ipns://k...`;
   // malformed byte strings still stringify here and are later rejected by `parseAddress()`.
@@ -54,7 +54,7 @@ export function formatPublicKey(pubBytes: TArg<Uint8Array>): string {
  * parseAddress(getKeys(seed).base36);
  * ```
  */
-export function parseAddress(address: string): TRet<Uint8Array> {
+export function parseAddress(address: string): Uint8Array<ArrayBuffer> {
   address = astring(address, 'address');
   address = address.toLowerCase();
   if (address.startsWith('ipns://')) address = address.slice(7);
@@ -76,7 +76,7 @@ export function parseAddress(address: string): TRet<Uint8Array> {
     // curve point, and §5.1.7 step 1 treats public-key point decode failure
     // as invalid; reject malformed libp2p-key payloads before returning them.
     assertStrongEd25519PublicKey(key.subarray(8));
-    return key as TRet<Uint8Array>;
+    return key;
   }
   // Throw error if IPNS key prefix is invalid
   throw new Error('Invalid IPNS Key Prefix: ' + hexKey);
@@ -111,7 +111,7 @@ export type IpnsKeys = {
  * getKeys(seed).contenthash;
  * ```
  */
-export function getKeys(seed: TArg<Uint8Array>): IpnsKeys {
+export function getKeys(seed: Uint8Array): IpnsKeys {
   //? privKey "seed" should be checked for <ed25519.curve.n?
   seed = abytes(seed, 32, 'seed');
   // RFC 8032 derives the Ed25519 public key from the 32-byte private-key

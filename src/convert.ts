@@ -42,12 +42,12 @@
  *
  * @module
  */
-import type { CurvePoint, CurvePointCons, P_F } from '@noble/curves/abstract/curve.js';
+import type { WeierstrassPointCons } from '@noble/curves/abstract/weierstrass.js';
 import { ed25519, x25519 } from '@noble/curves/ed25519.js';
 import { ed448, x448 } from '@noble/curves/ed448.js';
 import { p256, p384, p521 } from '@noble/curves/nist.js';
 import { abool, equalBytes } from '@noble/curves/utils.js';
-import { abytes, type TArg, type TRet } from '@noble/hashes/utils.js';
+import { abytes } from '@noble/hashes/utils.js';
 import { base64urlnopad } from '@scure/base';
 import * as P from 'micro-packed';
 import { ASN1 } from './asn1.ts';
@@ -75,12 +75,19 @@ interface JsonWebKey {
   y?: string | undefined;
   [key: string]: unknown;
 }
-type ECConverter<T, Opts = {}> = {
-  publicKey: P.Coder<Uint8Array, T>;
-  secretKey: {
-    encode(from: Uint8Array, opts?: Opts): T;
-    decode(to: T): Uint8Array;
+type JWKConverter = {
+  publicKey: {
+    encode(from: Uint8Array): JsonWebKey;
+    decode(to: JsonWebKey): Uint8Array<ArrayBuffer>;
   };
+  secretKey: {
+    encode(from: Uint8Array): JsonWebKey;
+    decode(to: JsonWebKey): Uint8Array<ArrayBuffer>;
+  };
+};
+type JwkPubCoder<T> = {
+  encode(from: Uint8Array): T;
+  decode(to: T): Uint8Array<ArrayBuffer>;
 };
 // JWK
 type BrokenCoder<T, A extends unknown[]> = {
@@ -88,52 +95,46 @@ type BrokenCoder<T, A extends unknown[]> = {
   toBytes(data: T, ...args: A): Uint8Array;
 };
 const fixCoder = /* @__PURE__ */ <A extends unknown[], T>(
-  c: TArg<BrokenCoder<T, A>>,
+  c: BrokenCoder<T, A>,
   ...args: A
-): TRet<P.Coder<T, Uint8Array>> => {
-  const cc = c as BrokenCoder<T, A>;
-  return {
-    encode: (data: T) => cc.toBytes(data, ...args),
-    decode: (data: TArg<Uint8Array>) => cc.fromBytes(data as Uint8Array),
-  } as unknown as TRet<P.Coder<T, Uint8Array>>;
-};
+): P.Coder<T, Uint8Array> => ({
+  encode: (data: T) => c.toBytes(data, ...args),
+  decode: (data: Uint8Array) => c.fromBytes(data),
+});
 type JwkBasic = { x: string };
 type JwkAffine = { x: string; y: string };
-function jwkPointCoder<P extends CurvePoint<any, P>>(
-  pc: CurvePointCons<P>
-): TRet<P.Coder<Uint8Array, JwkAffine>> {
+function jwkPointCoder<T>(pc: WeierstrassPointCons<T>): JwkPubCoder<JwkAffine> {
   // RFC 7518 EC JWK fields encode full-width SEC 1 affine coordinates with
   // base64url, so preserve fixed field-element widths here.
   const FpC = chainCoders(fixCoder(pc.Fp), base64urlnopad);
   return {
-    encode: (bytes: TArg<Uint8Array>): JwkAffine => {
+    encode: (bytes: Uint8Array): JwkAffine => {
       bytes = abytes(bytes, undefined, 'bytes');
-      const { x, y } = pc.fromBytes(bytes as Uint8Array).toAffine();
+      const { x, y } = pc.fromBytes(bytes).toAffine();
       return { x: FpC.encode(x), y: FpC.encode(y) };
     },
-    decode: (key: JwkAffine): TRet<Uint8Array> =>
+    decode: (key: JwkAffine): Uint8Array<ArrayBuffer> =>
       pc
         .fromAffine({
-          x: FpC.decode(key.x) as P_F<P>,
-          y: FpC.decode(key.y) as P_F<P>,
+          x: FpC.decode(key.x),
+          y: FpC.decode(key.y),
         })
-        .toBytes() as TRet<Uint8Array>,
-  } as unknown as TRet<P.Coder<Uint8Array, JwkAffine>>;
+        .toBytes(),
+  };
 }
 
-const jwkBytesCoder = (publicKeyLength: number): P.Coder<Uint8Array, JwkBasic> => ({
+const jwkBytesCoder = (publicKeyLength: number): JwkPubCoder<JwkBasic> => ({
   // RFC 8037 OKP JWK keys store one fixed-width public-key octet string in
   // the base64url-encoded `x` field.
-  encode: (bytes: TArg<Uint8Array>): JwkBasic => ({
+  encode: (bytes: Uint8Array): JwkBasic => ({
     x: base64urlnopad.encode(abytes(bytes, publicKeyLength, 'public key')),
   }),
-  decode: (key: JwkBasic): TRet<Uint8Array> =>
-    abytes(base64urlnopad.decode(key.x), publicKeyLength, 'public key') as TRet<Uint8Array>,
+  decode: (key: JwkBasic): Uint8Array<ArrayBuffer> =>
+    abytes(base64urlnopad.decode(key.x), publicKeyLength, 'public key'),
 });
 
 type Curve = typeof p256 | typeof ed25519 | typeof x25519;
 type KeyUsage = 'deriveBits' | 'deriveKey' | 'sign' | 'verify';
-type JWKConverter = ECConverter<JsonWebKey>;
 
 // RFC 8032 verification keys must be canonical, non-small-order points in the
 // prime-order subgroup. noble's Ed25519 compatibility default is ZIP-215, so a
@@ -156,12 +157,11 @@ const ECDH_ES_ALGS = [undefined, 'ECDH-ES', 'ECDH-ES+A128KW', 'ECDH-ES+A192KW', 
 
 function jwkConverter(
   curve: Curve,
-  pubCoder: TArg<P.Coder<Uint8Array, JwkBasic> | P.Coder<Uint8Array, JwkAffine>>,
+  pubCoder: JwkPubCoder<JwkBasic> | JwkPubCoder<JwkAffine>,
   opts: JsonWebKey = {},
   derive: boolean,
   decodeAlgs: (string | undefined)[] = [opts.alg as string | undefined]
-): TRet<JWKConverter> {
-  const coder = pubCoder as P.Coder<Uint8Array, JwkBasic> | P.Coder<Uint8Array, JwkAffine>;
+): JWKConverter {
   // Match WebCrypto ECDH JWK exports: private keys use `deriveBits`, while
   // public keys keep an empty `key_ops` array.
   const secUsage: KeyUsage[] = derive ? ['deriveBits'] : ['sign'];
@@ -180,38 +180,36 @@ function jwkConverter(
     // compatible metadata values so decode stays tied to this curve family.
     if (!algs.includes(key.alg as string | undefined)) throw new Error('wrong curve');
   }
-  const publicKey: P.Coder<Uint8Array, JsonWebKey> = deepFreeze({
-    encode: (bytes: TArg<Uint8Array>) => {
-      const raw = bytes as Uint8Array;
-      if (!isValidCurvePublicKey(curve, raw)) throw new Error('wrong public key');
-      return { ...opts, ext: true, key_ops: pubUsage, ...coder.encode(raw) };
+  const publicKey: JWKConverter['publicKey'] = deepFreeze({
+    encode: (bytes: Uint8Array) => {
+      if (!isValidCurvePublicKey(curve, bytes)) throw new Error('wrong public key');
+      return { ...opts, ext: true, key_ops: pubUsage, ...pubCoder.encode(bytes) };
     },
-    decode: (key: JsonWebKey): TRet<Uint8Array> => {
+    decode: (key: JsonWebKey): Uint8Array<ArrayBuffer> => {
       checkKey(key);
-      const raw = coder.decode(key as JwkAffine) as Uint8Array;
+      const raw = pubCoder.decode(key as JwkAffine);
       if (!isValidCurvePublicKey(curve, raw)) throw new Error('wrong public key');
-      return raw as TRet<Uint8Array>;
+      return raw;
     },
   });
   const secretKey: JWKConverter['secretKey'] = deepFreeze({
-    encode: (bytes: TArg<Uint8Array>) => {
+    encode: (bytes: Uint8Array) => {
       abytes(bytes, undefined, 'bytes');
-      const sec = bytes as Uint8Array;
-      const pub = curve.getPublicKey(sec);
+      const pub = curve.getPublicKey(bytes);
       return {
         ...publicKey.encode(pub),
         key_ops: secUsage,
-        d: base64urlnopad.encode(sec),
+        d: base64urlnopad.encode(bytes),
       };
     },
-    decode: (key: JsonWebKey): TRet<Uint8Array> => {
+    decode: (key: JsonWebKey): Uint8Array<ArrayBuffer> => {
       const pub = publicKey.decode(key);
       const res = base64urlnopad.decode(key.d!);
       if (!equalBytes(pub, curve.getPublicKey(res))) throw new Error('wrong public key');
-      return res as TRet<Uint8Array>;
+      return res;
     },
   });
-  return deepFreeze({ publicKey, secretKey }) as TRet<JWKConverter>;
+  return deepFreeze({ publicKey, secretKey });
 }
 
 /*
@@ -477,7 +475,7 @@ const PKCS8Raw = /* @__PURE__ */ (() =>
 // RFC 5208-compatible PrivateKeyInfo stays at version 0 without a top-level
 // publicKey, while RFC 5958 requires version 1 once the outer publicKey field
 // is present.
-const pkcs8Version = (version: bigint, publicKey?: TArg<Uint8Array>) => {
+const pkcs8Version = (version: bigint, publicKey?: Uint8Array) => {
   // RFC 5958 §2 defines Version as v1(0), v2(1): if publicKey is present,
   // version is set to v2; otherwise it is set to v1.
   if (version !== _0n && version !== _1n) throw new Error('PKCS8: expected version 0 or 1');
@@ -488,8 +486,7 @@ const pkcs8Version = (version: bigint, publicKey?: TArg<Uint8Array>) => {
 };
 export const PKCS8: P.CoderType<PKCS8Key> = /* @__PURE__ */ (() =>
   P.apply(PKCS8Raw, {
-    encode(to: TArg<PKCS8Raw>): TRet<PKCS8Key> {
-      const raw = to as PKCS8Raw;
+    encode(raw: PKCS8Raw): PKCS8Key {
       pkcs8Version(raw.version, raw.publicKey);
       // RFC 5208 §5 / RFC 5958 §2 make privateKey algorithm-defined:
       // rsaEncryption carries raw RFC 8017 Appendix A.1.2 RSAPrivateKey bytes,
@@ -498,18 +495,17 @@ export const PKCS8: P.CoderType<PKCS8Key> = /* @__PURE__ */ (() =>
         return {
           ...raw,
           privateKey: { TAG: 'raw' as const, data: raw.privateKey },
-        } as TRet<PKCS8Key>;
-      return { ...raw, privateKey: PKCS8SecretKey.decode(raw.privateKey) } as TRet<PKCS8Key>;
+        };
+      return { ...raw, privateKey: PKCS8SecretKey.decode(raw.privateKey) };
     },
-    decode(from: TArg<PKCS8Key>): TRet<PKCS8Raw> {
-      const key = from as PKCS8Key;
+    decode(key: PKCS8Key): PKCS8Raw {
       pkcs8Version(key.version, key.publicKey);
       if (key.algorithm.info.TAG === 'rsaEncryption') {
         if (key.privateKey.TAG !== 'raw')
           throw new Error('PKCS8 RSA: expected raw RSAPrivateKey payload');
-        return { ...key, privateKey: key.privateKey.data } as TRet<PKCS8Raw>;
+        return { ...key, privateKey: key.privateKey.data };
       }
-      return { ...key, privateKey: PKCS8SecretKey.encode(key.privateKey) } as TRet<PKCS8Raw>;
+      return { ...key, privateKey: PKCS8SecretKey.encode(key.privateKey) };
     },
   }))();
 // Keep subjectPublicKey as the raw BIT STRING payload here; RFC 3279 / RFC 5480 /
@@ -667,11 +663,20 @@ type DEROpts = {
   compressed?: boolean;
 };
 
-type DERConverter = ECConverter<Uint8Array, DEROpts>;
+type DERConverter = {
+  publicKey: {
+    encode(from: Uint8Array): Uint8Array<ArrayBuffer>;
+    decode(to: Uint8Array): Uint8Array;
+  };
+  secretKey: {
+    encode(from: Uint8Array, opts?: DEROpts): Uint8Array<ArrayBuffer>;
+    decode(to: Uint8Array): Uint8Array;
+  };
+};
 function derConverter(
   curve: Curve,
   info: P.UnwrapCoder<typeof KeyAlgorithm>['info']
-): TRet<DERConverter> {
+): DERConverter {
   function checkParams(params: ECParams, expected?: string): string {
     if (params.TAG !== 'namedCurve') throw new Error('non-named curves not supported');
     if (expected === undefined) return params.data;
@@ -691,26 +696,25 @@ function derConverter(
       checkParams(keyInfo.data, expectedCurve);
     }
   }
-  const publicKey: P.Coder<Uint8Array, Uint8Array> = {
-    encode: (key: TArg<Uint8Array>): TRet<Uint8Array> => {
+  const publicKey: DERConverter['publicKey'] = {
+    encode: (key: Uint8Array): Uint8Array<ArrayBuffer> => {
       const raw = abytes(key, publicKeyLength, 'public key');
       if (!isValidCurvePublicKey(curve, raw)) throw new Error('wrong public key');
       // we encode what was given always by user (no method to uncompress public key without deps on point)
-      return SPKI.encode({ algorithm: { info }, publicKey: raw }) as TRet<Uint8Array>;
+      return SPKI.encode({ algorithm: { info }, publicKey: raw });
     },
-    decode: (key: TArg<Uint8Array>): TRet<Uint8Array> => {
+    decode: (key: Uint8Array): Uint8Array => {
       const decoded = SPKI.decode(key);
       checkAlgo(decoded.algorithm.info);
       const publicKey = abytes(decoded.publicKey, publicKeyLength, 'public key');
       if (!isValidCurvePublicKey(curve, publicKey)) throw new Error('wrong public key');
-      return publicKey as TRet<Uint8Array>;
+      return publicKey;
     },
   };
   // There also encrypted version of PKCS8, not supported in webcrypto, not supported by us (yet?)
-  const secretKey: P.Coder<Uint8Array, Uint8Array> = {
-    encode: (key: TArg<Uint8Array>, opts: DEROpts = {}): TRet<Uint8Array> => {
+  const secretKey: DERConverter['secretKey'] = {
+    encode: (key: Uint8Array, opts: DEROpts = {}): Uint8Array<ArrayBuffer> => {
       abytes(key, undefined, 'key');
-      const raw = key as Uint8Array;
       if (!P.utils.isPlainObject(opts))
         throw new TypeError('"opts" expected object, got type=' + typeof opts);
       if (opts.noPublicKey !== undefined)
@@ -718,26 +722,26 @@ function derConverter(
       if (opts.compressed !== undefined)
         opts.compressed = abool(opts.compressed, 'opts.compressed');
       if ('isValidSecretKey' in curve.utils) {
-        if (!curve.utils.isValidSecretKey(raw)) throw new Error('wrong secret key');
+        if (!curve.utils.isValidSecretKey(key)) throw new Error('wrong secret key');
       }
       // uncompressed by default (compat with webcrypto)
       const publicKey = opts.noPublicKey
         ? undefined
         : info.TAG === 'EC'
-          ? curve.getPublicKey(raw, !!opts.compressed) // only in weierstrass
-          : curve.getPublicKey(raw);
+          ? curve.getPublicKey(key, !!opts.compressed) // only in weierstrass
+          : curve.getPublicKey(key);
       // RFC 5915 §3 makes ECPrivateKey.parameters ASN.1 OPTIONAL; keep
       // omitting it here so generated EC PKCS#8 stays byte-compatible with
       // WebCrypto, while the outer RFC 5915 §1 namedCurve still names the curve.
       const privateKey =
         info.TAG === 'EC'
-          ? ({ TAG: 'struct', data: { version: _1n, privateKey: raw, publicKey } } as const)
-          : ({ TAG: 'raw', data: raw } as const);
+          ? ({ TAG: 'struct', data: { version: _1n, privateKey: key, publicKey } } as const)
+          : ({ TAG: 'raw', data: key } as const);
       // RFC 8410 allows a top-level publicKey for Ed/X PKCS#8, but current
       // WebCrypto exports omit it; keep the shorter form for byte-for-byte compatibility.
-      return PKCS8.encode({ version: _0n, algorithm: { info }, privateKey }) as TRet<Uint8Array>;
+      return PKCS8.encode({ version: _0n, algorithm: { info }, privateKey });
     },
-    decode: (key: TArg<Uint8Array>): TRet<Uint8Array> => {
+    decode: (key: Uint8Array): Uint8Array => {
       const decoded = PKCS8.decode(key);
       checkAlgo(decoded.algorithm.info);
       // EC + struct, other + raw
@@ -760,7 +764,7 @@ function derConverter(
       // Check publicKey if exists
       const pub = curve.getPublicKey(secretKey, false);
       const pubCompressed = curve.getPublicKey(secretKey, true);
-      const checkPub = (p: TArg<Uint8Array>) => {
+      const checkPub = (p: Uint8Array) => {
         if (!equalBytes(p, pub) && !equalBytes(p, pubCompressed))
           throw new Error('wrong public key');
       };
@@ -770,11 +774,11 @@ function derConverter(
       if ('isValidSecretKey' in curve.utils) {
         if (!curve.utils.isValidSecretKey(secretKey)) throw new Error('wrong secret key');
       }
-      return secretKey as TRet<Uint8Array>;
+      return secretKey;
     },
   };
   // const Signature = {}
-  return deepFreeze({ publicKey, secretKey }) as TRet<DERConverter>;
+  return deepFreeze({ publicKey, secretKey });
 }
 
 // Per-curve definitions
@@ -788,7 +792,7 @@ function derConverter(
  * p256_jwk.secretKey.encode(p256.utils.randomSecretKey());
  * ```
  */
-export const p256_jwk: TRet<JWKConverter> = /* @__PURE__ */ (() =>
+export const p256_jwk: JWKConverter = /* @__PURE__ */ (() =>
   // RFC 7518 §3.4 registers `ES256` for ECDSA over P-256; WebCrypto exports
   // omit `alg`, so accept both metadata forms on decode.
   jwkConverter(p256, jwkPointCoder(p256.Point), { kty: 'EC', crv: 'P-256' }, false, [
@@ -805,7 +809,7 @@ export const p256_jwk: TRet<JWKConverter> = /* @__PURE__ */ (() =>
  * p256_jwk_ecdh.secretKey.encode(p256.utils.randomSecretKey());
  * ```
  */
-export const p256_jwk_ecdh: TRet<JWKConverter> = /* @__PURE__ */ (() =>
+export const p256_jwk_ecdh: JWKConverter = /* @__PURE__ */ (() =>
   jwkConverter(p256, jwkPointCoder(p256.Point), { kty: 'EC', crv: 'P-256' }, true, ECDH_ES_ALGS))();
 /**
  * DER converter for P-256 keys.
@@ -817,7 +821,7 @@ export const p256_jwk_ecdh: TRet<JWKConverter> = /* @__PURE__ */ (() =>
  * p256_der.secretKey.encode(p256.utils.randomSecretKey());
  * ```
  */
-export const p256_der: TRet<DERConverter> = /* @__PURE__ */ (() =>
+export const p256_der: DERConverter = /* @__PURE__ */ (() =>
   derConverter(p256, {
     TAG: 'EC',
     data: { TAG: 'namedCurve', data: 'P-256' },
@@ -833,7 +837,7 @@ export const p256_der: TRet<DERConverter> = /* @__PURE__ */ (() =>
  * p384_jwk.secretKey.encode(p384.utils.randomSecretKey());
  * ```
  */
-export const p384_jwk: TRet<JWKConverter> = /* @__PURE__ */ (() =>
+export const p384_jwk: JWKConverter = /* @__PURE__ */ (() =>
   // RFC 7518 §3.4 registers `ES384` for ECDSA over P-384; WebCrypto exports
   // omit `alg`, so accept both metadata forms on decode.
   jwkConverter(p384, jwkPointCoder(p384.Point), { kty: 'EC', crv: 'P-384' }, false, [
@@ -850,7 +854,7 @@ export const p384_jwk: TRet<JWKConverter> = /* @__PURE__ */ (() =>
  * p384_jwk_ecdh.secretKey.encode(p384.utils.randomSecretKey());
  * ```
  */
-export const p384_jwk_ecdh: TRet<JWKConverter> = /* @__PURE__ */ (() =>
+export const p384_jwk_ecdh: JWKConverter = /* @__PURE__ */ (() =>
   jwkConverter(p384, jwkPointCoder(p384.Point), { kty: 'EC', crv: 'P-384' }, true, ECDH_ES_ALGS))();
 /**
  * DER converter for P-384 keys.
@@ -862,7 +866,7 @@ export const p384_jwk_ecdh: TRet<JWKConverter> = /* @__PURE__ */ (() =>
  * p384_der.secretKey.encode(p384.utils.randomSecretKey());
  * ```
  */
-export const p384_der: TRet<DERConverter> = /* @__PURE__ */ (() =>
+export const p384_der: DERConverter = /* @__PURE__ */ (() =>
   derConverter(p384, {
     TAG: 'EC',
     data: { TAG: 'namedCurve', data: 'P-384' },
@@ -878,7 +882,7 @@ export const p384_der: TRet<DERConverter> = /* @__PURE__ */ (() =>
  * p521_jwk.secretKey.encode(p521.utils.randomSecretKey());
  * ```
  */
-export const p521_jwk: TRet<JWKConverter> = /* @__PURE__ */ (() =>
+export const p521_jwk: JWKConverter = /* @__PURE__ */ (() =>
   // RFC 7518 §3.4 registers `ES512` for ECDSA over P-521; WebCrypto exports
   // omit `alg`, so accept both metadata forms on decode.
   jwkConverter(p521, jwkPointCoder(p521.Point), { kty: 'EC', crv: 'P-521' }, false, [
@@ -895,7 +899,7 @@ export const p521_jwk: TRet<JWKConverter> = /* @__PURE__ */ (() =>
  * p521_jwk_ecdh.secretKey.encode(p521.utils.randomSecretKey());
  * ```
  */
-export const p521_jwk_ecdh: TRet<JWKConverter> = /* @__PURE__ */ (() =>
+export const p521_jwk_ecdh: JWKConverter = /* @__PURE__ */ (() =>
   jwkConverter(p521, jwkPointCoder(p521.Point), { kty: 'EC', crv: 'P-521' }, true, ECDH_ES_ALGS))();
 /**
  * DER converter for P-521 keys.
@@ -907,7 +911,7 @@ export const p521_jwk_ecdh: TRet<JWKConverter> = /* @__PURE__ */ (() =>
  * p521_der.secretKey.encode(p521.utils.randomSecretKey());
  * ```
  */
-export const p521_der: TRet<DERConverter> = /* @__PURE__ */ (() =>
+export const p521_der: DERConverter = /* @__PURE__ */ (() =>
   derConverter(p521, {
     TAG: 'EC',
     data: { TAG: 'namedCurve', data: 'P-521' },
@@ -923,7 +927,7 @@ export const p521_der: TRet<DERConverter> = /* @__PURE__ */ (() =>
  * ed25519_jwk.secretKey.encode(ed25519.utils.randomSecretKey());
  * ```
  */
-export const ed25519_jwk: TRet<JWKConverter> = /* @__PURE__ */ jwkConverter(
+export const ed25519_jwk: JWKConverter = /* @__PURE__ */ jwkConverter(
   ed25519,
   jwkBytesCoder(32),
   // RFC 8037 §3.1 uses `alg="EdDSA"` for Ed25519 JOSE signatures, but
@@ -942,7 +946,7 @@ export const ed25519_jwk: TRet<JWKConverter> = /* @__PURE__ */ jwkConverter(
  * ed25519_der.secretKey.encode(ed25519.utils.randomSecretKey());
  * ```
  */
-export const ed25519_der: TRet<DERConverter> = /* @__PURE__ */ derConverter(ed25519, {
+export const ed25519_der: DERConverter = /* @__PURE__ */ derConverter(ed25519, {
   TAG: 'Ed25519',
   data: null,
 });
@@ -957,7 +961,7 @@ export const ed25519_der: TRet<DERConverter> = /* @__PURE__ */ derConverter(ed25
  * ed448_jwk.secretKey.encode(ed448.utils.randomSecretKey());
  * ```
  */
-export const ed448_jwk: TRet<JWKConverter> = /* @__PURE__ */ jwkConverter(
+export const ed448_jwk: JWKConverter = /* @__PURE__ */ jwkConverter(
   ed448,
   jwkBytesCoder(57),
   // RFC 8037 §3.1 uses `alg="EdDSA"` for Ed448 JOSE signatures, but
@@ -976,7 +980,7 @@ export const ed448_jwk: TRet<JWKConverter> = /* @__PURE__ */ jwkConverter(
  * ed448_der.secretKey.encode(ed448.utils.randomSecretKey());
  * ```
  */
-export const ed448_der: TRet<DERConverter> = /* @__PURE__ */ derConverter(ed448, {
+export const ed448_der: DERConverter = /* @__PURE__ */ derConverter(ed448, {
   TAG: 'Ed448',
   data: null,
 });
@@ -991,7 +995,7 @@ export const ed448_der: TRet<DERConverter> = /* @__PURE__ */ derConverter(ed448,
  * x25519_jwk.secretKey.encode(x25519.utils.randomSecretKey());
  * ```
  */
-export const x25519_jwk: TRet<JWKConverter> = /* @__PURE__ */ jwkConverter(
+export const x25519_jwk: JWKConverter = /* @__PURE__ */ jwkConverter(
   x25519,
   jwkBytesCoder(32),
   // RFC 8037 uses X25519 with the ECDH-ES algorithm family, while WebCrypto
@@ -1010,7 +1014,7 @@ export const x25519_jwk: TRet<JWKConverter> = /* @__PURE__ */ jwkConverter(
  * x25519_der.secretKey.encode(x25519.utils.randomSecretKey());
  * ```
  */
-export const x25519_der: TRet<DERConverter> = /* @__PURE__ */ derConverter(x25519, {
+export const x25519_der: DERConverter = /* @__PURE__ */ derConverter(x25519, {
   TAG: 'X25519',
   data: null,
 });
@@ -1025,7 +1029,7 @@ export const x25519_der: TRet<DERConverter> = /* @__PURE__ */ derConverter(x2551
  * x448_jwk.secretKey.encode(x448.utils.randomSecretKey());
  * ```
  */
-export const x448_jwk: TRet<JWKConverter> = /* @__PURE__ */ jwkConverter(
+export const x448_jwk: JWKConverter = /* @__PURE__ */ jwkConverter(
   x448,
   jwkBytesCoder(56),
   // RFC 8037 uses X448 with the ECDH-ES algorithm family, while WebCrypto
@@ -1044,7 +1048,7 @@ export const x448_jwk: TRet<JWKConverter> = /* @__PURE__ */ jwkConverter(
  * x448_der.secretKey.encode(x448.utils.randomSecretKey());
  * ```
  */
-export const x448_der: TRet<DERConverter> = /* @__PURE__ */ derConverter(x448, {
+export const x448_der: DERConverter = /* @__PURE__ */ derConverter(x448, {
   TAG: 'X448',
   data: null,
 });

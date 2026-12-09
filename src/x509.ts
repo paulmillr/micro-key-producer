@@ -11,14 +11,7 @@ import { p256, p384, p521 } from '@noble/curves/nist.js';
 import { equalBytes } from '@noble/curves/utils.js';
 import { sha224, sha256, sha384, sha512 } from '@noble/hashes/sha2.js';
 import { shake256 } from '@noble/hashes/sha3.js';
-import {
-  bytesToHex,
-  concatBytes,
-  hexToBytes,
-  isBytes,
-  type TArg,
-  type TRet,
-} from '@noble/hashes/utils.js';
+import { bytesToHex, concatBytes, hexToBytes, isBytes } from '@noble/hashes/utils.js';
 import { base64, hex } from '@scure/base';
 import * as P from 'micro-packed';
 import { ASN1, BER, oidName } from './asn1.ts';
@@ -45,12 +38,7 @@ const ASN1_NULL_TLV = /* @__PURE__ */ ASN1.TLVNode.decode(ASN1_NULL);
 
 /** Supported certificate/key curves. */
 export type Curve =
-  | 'P-256'
-  | 'P-384'
-  | 'P-521'
-  | 'brainpoolP256r1'
-  | 'brainpoolP384r1'
-  | 'brainpoolP512r1';
+  'P-256' | 'P-384' | 'P-521' | 'brainpoolP256r1' | 'brainpoolP384r1' | 'brainpoolP512r1';
 /** Supported signing or key-agreement curve name. */
 export type CertCurve = Curve | string;
 /** Parsed PEM block with decoded DER bytes. */
@@ -60,7 +48,7 @@ export type PemBlock = {
   /** Base64 payload exactly as it appeared in the PEM block. */
   b64: string;
   /** Decoded DER bytes for the PEM payload. */
-  der: Uint8Array;
+  der: Uint8Array<ArrayBuffer>;
 };
 /** Parsed PKCS#8 attribute entry. */
 export type Pkcs8Attr = {
@@ -132,7 +120,7 @@ export type CmsDetached = {
   /** Original detached content bytes. */
   content: Uint8Array;
   /** Detached CMS SignedData blob. */
-  signature: Uint8Array;
+  signature: Uint8Array<ArrayBuffer>;
   /** Certificates bundled with the signature. */
   certs: Cert[];
 };
@@ -326,7 +314,7 @@ const pemRE =
 // The X.509 hash tables below are derived from hash-function metadata, so
 // hashes without a DER OID are rejected here instead of producing incomplete
 // OID maps.
-const hashOid = (h: TArg<{ oid?: Uint8Array }>) => {
+const hashOid = (h: { oid?: Uint8Array }) => {
   if (!h.oid) throw new Error('hash.oid is missing');
   return ASN1.OID.decode(h.oid);
 };
@@ -343,7 +331,7 @@ const hashOid = (h: TArg<{ oid?: Uint8Array }>) => {
  * -----END DATA-----`);
  * ```
  */
-export const pemBlocks = (text: string): TRet<PemBlock[]> => {
+export const pemBlocks = (text: string): PemBlock[] => {
   text = astring(text, 'text');
   const out: PemBlock[] = [];
   // PEM files may contain multiple textual encoding instances; this helper
@@ -355,7 +343,7 @@ export const pemBlocks = (text: string): TRet<PemBlock[]> => {
     if (!tag || !b64) continue;
     out.push({ tag, b64, der: base64.decode(b64.replace(/\s+/g, '')) });
   }
-  return out as TRet<PemBlock[]>;
+  return out;
 };
 
 const onePem = (text: string, tag?: string) => {
@@ -410,7 +398,7 @@ const ecParamCurve = (d: DERECParams): CertCurve => {
   }
   return 'specifiedCurve';
 };
-const spkiCurve = (k: TArg<DERSPKIKey>): CertCurve => {
+const spkiCurve = (k: DERSPKIKey): CertCurve => {
   // SubjectPublicKeyInfo callers use this as the EC-only unwrap layer; non-EC
   // SPKI algorithms fail here, while forbidden EC parameter variants still
   // propagate as sentinel strings from `ecParamCurve()`.
@@ -419,7 +407,7 @@ const spkiCurve = (k: TArg<DERSPKIKey>): CertCurve => {
   return ecParamCurve(k.algorithm.info.data);
 };
 type EdKind = 'Ed25519' | 'Ed448';
-type HashAlg = ((m: TArg<Uint8Array>) => TRet<Uint8Array>) & { oid?: Uint8Array };
+type HashAlg = ((m: Uint8Array) => Uint8Array<ArrayBuffer>) & { oid?: Uint8Array };
 type EcSignOpts = {
   prehash?: boolean;
   format?: 'der';
@@ -434,21 +422,18 @@ type EcVerifyOpts = { prehash?: boolean; format?: 'der'; lowS?: boolean };
 const shake256_512: HashAlg = /* @__PURE__ */ (() =>
   // Keep the Ed448 CMS hash object lazy so pemBlocks/X509-only treeshake
   // bundles do not retain the id-shake256-len OID encoder call.
-  Object.assign(
-    (m: TArg<Uint8Array>): TRet<Uint8Array> => shake256(m, { dkLen: 64 }) as TRet<Uint8Array>,
-    {
-      oid: ASN1.OID.encode('shake256_512'),
-    }
-  ))();
+  Object.assign((m: Uint8Array): Uint8Array<ArrayBuffer> => shake256(m, { dkLen: 64 }), {
+    oid: ASN1.OID.encode('shake256_512'),
+  }))();
 type EcAlg = {
   ec: {
-    sign: (m: Uint8Array, sk: Uint8Array, o?: EcSignOpts) => Uint8Array;
+    sign: (m: Uint8Array, sk: Uint8Array, o?: EcSignOpts) => Uint8Array<ArrayBuffer>;
     verify: (sig: Uint8Array, m: Uint8Array, pk: Uint8Array, o?: EcVerifyOpts) => boolean;
-    getPublicKey: (sk: Uint8Array, compressed?: boolean) => Uint8Array;
+    getPublicKey: (sk: Uint8Array, compressed?: boolean) => Uint8Array<ArrayBuffer>;
     lengths: { signature?: number };
     Point: {
       CURVE: () => { p: bigint; n: bigint; h: bigint; a: bigint; b: bigint };
-      BASE: { toBytes: (compressed?: boolean) => Uint8Array };
+      BASE: { toBytes: (compressed?: boolean) => Uint8Array<ArrayBuffer> };
     };
   };
   sigOid: string;
@@ -457,9 +442,9 @@ type EcAlg = {
 };
 type EdAlg = {
   ed: {
-    sign: (m: Uint8Array, sk: Uint8Array) => Uint8Array;
+    sign: (m: Uint8Array, sk: Uint8Array) => Uint8Array<ArrayBuffer>;
     verify: (sig: Uint8Array, m: Uint8Array, pk: Uint8Array) => boolean;
-    getPublicKey: (sk: Uint8Array) => Uint8Array;
+    getPublicKey: (sk: Uint8Array) => Uint8Array<ArrayBuffer>;
   };
   sigOid: string;
   hash: HashAlg;
@@ -586,12 +571,12 @@ const CMS_ALG_BY_SIG_OID = /* @__PURE__ */ (() =>
 // point decoding, reject small- and mixed-order public keys before noble's
 // cofactored verification equation. Ed448 retains its existing policy.
 const verifyEd25519Strict = (
-  signature: TArg<Uint8Array>,
-  message: TArg<Uint8Array>,
-  publicKey: TArg<Uint8Array>
+  signature: Uint8Array,
+  message: Uint8Array,
+  publicKey: Uint8Array
 ): boolean => {
   try {
-    const point = ed25519.Point.fromBytes(publicKey as Uint8Array, false);
+    const point = ed25519.Point.fromBytes(publicKey, false);
     if (point.isSmallOrder() || !point.isTorsionFree()) return false;
   } catch {
     return false;
@@ -607,13 +592,11 @@ const CMS_HASH_BY_OID = /* @__PURE__ */ (() =>
   ) as Record<string, HashAlg>)();
 // Decode optional PKCS#8 attributes as raw Attribute OID + SET OF value TLVs;
 // interpretation of individual attribute semantics stays above this helper.
-const pkcs8Attrs = (k: TArg<DERPKCS8Key>): TRet<Pkcs8Attr[] | undefined> =>
-  k.attributes?.map((raw) => (ASN1.Attribute as P.CoderType<Pkcs8Attr>).decode(raw)) as TRet<
-    Pkcs8Attr[] | undefined
-  >;
+const pkcs8Attrs = (k: DERPKCS8Key): Pkcs8Attr[] | undefined =>
+  k.attributes?.map((raw) => (ASN1.Attribute as P.CoderType<Pkcs8Attr>).decode(raw));
 // Keep the original PEM/DER bundle alongside the decoded PKCS#8, and
 // eagerly decode the inner RSAPrivateKey only for the RSA branch.
-const pkcs8FromPem = (pem: string, der: TArg<Uint8Array>): TRet<PrivateKey> => {
+const pkcs8FromPem = (pem: string, der: Uint8Array): PrivateKey => {
   const key = PKCS8.decode(der);
   const t = key.algorithm.info.TAG;
   if (t === 'rsaEncryption') {
@@ -625,20 +608,18 @@ const pkcs8FromPem = (pem: string, der: TArg<Uint8Array>): TRet<PrivateKey> => {
       attributes: pkcs8Attrs(key),
       key,
       rsa: DERRSAPrivateKey.decode(key.privateKey.data),
-    } as TRet<PrivateKey>;
+    };
   }
-  return { pem, der, attributes: pkcs8Attrs(key), key } as TRet<PrivateKey>;
+  return { pem, der, attributes: pkcs8Attrs(key), key };
 };
 // Extract EC/Ed signing material from already-decoded PKCS#8; optional public
 // keys are convenience data here, and later caller paths still verify or
 // recompute key/certificate consistency separately.
 const pkcs8SignKey = (
-  k: TArg<DERPKCS8Key>
-): TRet<
+  key: DERPKCS8Key
+):
   | { kind: 'EC'; curve: CertCurve; secretKey: Uint8Array; publicKey?: Uint8Array }
-  | { kind: EdKind; secretKey: Uint8Array; publicKey: Uint8Array }
-> => {
-  const key = k as DERPKCS8Key;
+  | { kind: EdKind; secretKey: Uint8Array; publicKey: Uint8Array<ArrayBuffer> } => {
   const tag = key.algorithm.info.TAG;
   if (tag === 'EC') {
     const curve = ecParamCurve(key.algorithm.info.data);
@@ -652,7 +633,7 @@ const pkcs8SignKey = (
       curve,
       secretKey: s.privateKey,
       publicKey: key.publicKey || s.publicKey,
-    } as TRet<{ kind: 'EC'; curve: CertCurve; secretKey: Uint8Array; publicKey?: Uint8Array }>;
+    };
   }
   if (tag === 'Ed25519' || tag === 'Ed448') {
     if (key.privateKey.TAG !== 'raw')
@@ -665,25 +646,24 @@ const pkcs8SignKey = (
       kind: tag,
       secretKey: key.privateKey.data,
       publicKey: CMS_ALG[tag].ed.getPublicKey(key.privateKey.data),
-    } as TRet<{ kind: EdKind; secretKey: Uint8Array; publicKey: Uint8Array }>;
+    };
   }
   throw new Error(`expected EC/Ed PKCS#8 key, got ${tag}`);
 };
 
 // Internal bare-certificate decode path: normalize optional BER once, then
 // feed the canonical DER bytes into the X.509 Certificate coder.
-const certItem = (der: TArg<Uint8Array>, opts: BEROpts = {}): Cert =>
+const certItem = (der: Uint8Array, opts: BEROpts = {}): Cert =>
   X509C.Certificate.decode(BER.view(der, opts).der);
 // Re-encode certificate SubjectPublicKeyInfo through the shared DER SPKI coder
 // so certificate-key handling stays aligned with convert.ts.
-const certSpkiKey = (spki: TArg<TBSCertificateCodec['spki']>): TRet<DERSPKIKey> =>
-  SPKI.decode(X509SPKI.encode(spki as TBSCertificateCodec['spki'])) as TRet<DERSPKIKey>;
+const certSpkiKey = (spki: TBSCertificateCodec['spki']): DERSPKIKey =>
+  SPKI.decode(X509SPKI.encode(spki));
 
 // Certificate/private-key matching is limited to the EC/Ed paths this module
 // can actually sign with; PKCS#8 embedded public keys are only convenience
 // copies, while later signing still uses the secretKey bytes.
-const matchCertKey = (cert: Cert, key: TArg<PrivateKey>): boolean => {
-  const priv = key as PrivateKey;
+const matchCertKey = (cert: Cert, priv: PrivateKey): boolean => {
   const k = certSpkiKey(cert.tbs.spki);
   const tag = k.algorithm.info.TAG;
   if (tag === 'EC') {
@@ -713,10 +693,10 @@ const matchCertKey = (cert: Cert, key: TArg<PrivateKey>): boolean => {
 // numeric field ranges and calendar rollover checks happen in `X509Time.decode`.
 const TimeRE = /^(\d{2}|\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$/;
 const X509Time: {
-  decode: (der: TArg<Uint8Array>) => number;
-  encode: (ts: number) => TRet<Uint8Array>;
+  decode: (der: Uint8Array) => number;
+  encode: (ts: number) => Uint8Array<ArrayBuffer>;
 } = {
-  decode: (der: TArg<Uint8Array>): number => {
+  decode: (der: Uint8Array): number => {
     // Raw ASN.1 CHOICE only: decoders must accept either arm, while canonical
     // year-range selection and RFC 5280 time-profile checks happen here.
     const t = ASN1.Time.decode(der);
@@ -758,7 +738,7 @@ const X509Time: {
       throw new Error(`invalid calendar date in X509 time: ${t.data}`);
     return Math.floor(ms / 1000);
   },
-  encode: (ts: number): TRet<Uint8Array> => {
+  encode: (ts: number): Uint8Array<ArrayBuffer> => {
     if (!Number.isFinite(ts)) throw new Error(`expected finite timestamp, got ${ts}`);
     const d = new Date(Math.floor(ts) * 1000);
     const pad2 = (n: number): string => `${n}`.padStart(2, '0');
@@ -772,9 +752,7 @@ const X509Time: {
       y >= 1950 && y <= 2049
         ? `${pad2(y % 100)}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}${pad2(d.getUTCSeconds())}Z`
         : `${pad4(y)}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}${pad2(d.getUTCSeconds())}Z`;
-    return (y >= 1950 && y <= 2049 ? ASN1.UTCTime : ASN1.GeneralizedTime).encode(
-      text
-    ) as TRet<Uint8Array>;
+    return (y >= 1950 && y <= 2049 ? ASN1.UTCTime : ASN1.GeneralizedTime).encode(text);
   },
 } as const;
 // Canonicalize a decoded `Time` choice through the strict profile parser
@@ -1082,11 +1060,10 @@ export const CERTUtils: {
 // Textual IPv4 should stay in strict dotted-decimal `dec-octet` form rather
 // than accepting legacy leading-zero variants that other parsers normalize.
 const IPv4: P.CoderType<string> = /* @__PURE__ */ P.apply(/* @__PURE__ */ P.bytes(4), {
-  encode: (b: TArg<Uint8Array>): string => {
-    const bytes = b as Uint8Array;
+  encode: (bytes: Uint8Array): string => {
     return `${bytes[0]}.${bytes[1]}.${bytes[2]}.${bytes[3]}`;
   },
-  decode: (s: string): TRet<Uint8Array> => {
+  decode: (s: string): Uint8Array<ArrayBuffer> => {
     const p = s.split('.');
     if (p.length !== 4) throw new Error(`invalid IPv4 address ${s}`);
     const out = new Uint8Array(4);
@@ -1099,20 +1076,19 @@ const IPv4: P.CoderType<string> = /* @__PURE__ */ P.apply(/* @__PURE__ */ P.byte
       if (!Number.isInteger(n) || n < 0 || n > 255) throw new Error(`invalid IPv4 address ${s}`);
       out[i] = n;
     }
-    return out as TRet<Uint8Array>;
+    return out;
   },
 }) satisfies P.CoderType<string>;
 // Generic IP coders (not ASN.1-specific): bytes <-> textual address.
 // Textual IPv6 should accept the full RFC 3986 / RFC 4291 surface,
 // including mixed `ls32` dotted-quad tails like `::ffff:192.0.2.1`.
 const IPv6: P.CoderType<string> = /* @__PURE__ */ P.apply(/* @__PURE__ */ P.bytes(16), {
-  encode: (b: TArg<Uint8Array>): string => {
-    const bytes = b as Uint8Array;
+  encode: (bytes: Uint8Array): string => {
     const w = new Array<number>(8);
     for (let i = 0; i < 8; i++) w[i] = (bytes[i * 2] << 8) | bytes[i * 2 + 1];
     let bestAt = -1;
     let bestLen = 0;
-    for (let i = 0; i < 8; ) {
+    for (let i = 0; i < 8;) {
       if (w[i] !== 0) {
         i++;
         continue;
@@ -1135,7 +1111,7 @@ const IPv6: P.CoderType<string> = /* @__PURE__ */ P.apply(/* @__PURE__ */ P.byte
     if (!right) return `${left}::`;
     return `${left}::${right}`;
   },
-  decode: (s: string): TRet<Uint8Array> => {
+  decode: (s: string): Uint8Array<ArrayBuffer> => {
     if (s.includes(':::')) throw new Error(`invalid IPv6 address ${s}`);
     if ((s.match(/::/g) || []).length > 1) throw new Error(`invalid IPv6 address ${s}`);
     const [l, r] = s.split('::');
@@ -1181,7 +1157,7 @@ const IPv6: P.CoderType<string> = /* @__PURE__ */ P.apply(/* @__PURE__ */ P.byte
       out[i * 2] = n >>> 8;
       out[i * 2 + 1] = n & 0xff;
     }
-    return out as TRet<Uint8Array>;
+    return out;
   },
 }) satisfies P.CoderType<string>;
 // RFC 5280 reuses iPAddress for both plain 4/16-octet GeneralName addresses
@@ -1189,22 +1165,20 @@ const IPv6: P.CoderType<string> = /* @__PURE__ */ P.apply(/* @__PURE__ */ P.byte
 const IPAddress = /* @__PURE__ */ ASN1.tagged(
   0x87,
   /* @__PURE__ */ P.apply(/* @__PURE__ */ P.bytes(null), {
-    encode: (b: TArg<Uint8Array>): string => {
-      const bytes = b as Uint8Array;
+    encode: (bytes: Uint8Array): string => {
       if (bytes.length === 4) return IPv4.decode(bytes);
       if (bytes.length === 16) return IPv6.decode(bytes);
       return `hex:${bytesToHex(bytes)}`;
     },
-    decode: (s: string): TRet<Uint8Array> => {
-      if (s.startsWith('hex:')) return hexToBytes(s.slice(4)) as TRet<Uint8Array>;
-      if (s.includes('.')) return IPv4.encode(s) as TRet<Uint8Array>;
-      if (s.includes(':')) return IPv6.encode(s) as TRet<Uint8Array>;
+    decode: (s: string): Uint8Array<ArrayBuffer> => {
+      if (s.startsWith('hex:')) return hexToBytes(s.slice(4));
+      if (s.includes('.')) return IPv4.encode(s);
+      if (s.includes(':')) return IPv6.encode(s);
       throw new Error(`invalid SAN iPAddress ${s}`);
     },
   }) satisfies P.CoderType<string>
 );
-const cidrPrefix = (mask: TArg<Uint8Array>, bits: number): number => {
-  const bytes = mask as Uint8Array;
+const cidrPrefix = (bytes: Uint8Array, bits: number): number => {
   if (bytes.length * 8 !== bits) throw new Error('invalid nameConstraints iPAddress mask');
   let prefix = 0;
   let zero = false;
@@ -1221,32 +1195,31 @@ const cidrPrefix = (mask: TArg<Uint8Array>, bits: number): number => {
   }
   return prefix;
 };
-const cidrMask = (prefix: number, bytes: number): TRet<Uint8Array> => {
+const cidrMask = (prefix: number, bytes: number): Uint8Array<ArrayBuffer> => {
   if (!Number.isInteger(prefix) || prefix < 0 || prefix > bytes * 8)
     throw new Error('invalid nameConstraints iPAddress prefix');
   const out = new Uint8Array(bytes);
   for (let i = 0; i < prefix; i++) out[i >>> 3] |= 0x80 >>> (i & 7);
-  return out as TRet<Uint8Array>;
+  return out;
 };
 const NameConstraintIPAddress = /* @__PURE__ */ ASN1.tagged(
   0x87,
   /* @__PURE__ */ P.apply(/* @__PURE__ */ P.bytes(null), {
-    encode: (b: TArg<Uint8Array>): string => {
-      const bytes = b as Uint8Array;
+    encode: (bytes: Uint8Array): string => {
       if (bytes.length === 8)
         return `${IPv4.decode(bytes.subarray(0, 4))}/${cidrPrefix(bytes.subarray(4), 32)}`;
       if (bytes.length === 32)
         return `${IPv6.decode(bytes.subarray(0, 16))}/${cidrPrefix(bytes.subarray(16), 128)}`;
       throw new Error('invalid nameConstraints iPAddress length');
     },
-    decode: (s: string): TRet<Uint8Array> => {
+    decode: (s: string): Uint8Array<ArrayBuffer> => {
       const p = s.split('/');
       if (p.length !== 2 || !p[0] || !/^[0-9]+$/.test(p[1]))
         throw new Error(`invalid nameConstraints iPAddress ${s}`);
       const prefix = Number(p[1]);
       if (p[0].includes('.') && !p[0].includes(':'))
-        return concatBytes(IPv4.encode(p[0]), cidrMask(prefix, 4)) as TRet<Uint8Array>;
-      return concatBytes(IPv6.encode(p[0]), cidrMask(prefix, 16)) as TRet<Uint8Array>;
+        return concatBytes(IPv4.encode(p[0]), cidrMask(prefix, 4));
+      return concatBytes(IPv6.encode(p[0]), cidrMask(prefix, 16));
     },
   }) satisfies P.CoderType<string>
 );
@@ -1412,12 +1385,11 @@ const SCTItem = /* @__PURE__ */ (() =>
 const SCTListInner = /* @__PURE__ */ (() =>
   P.validate(
     P.apply(P.bytes(null), {
-      encode: (b: TArg<Uint8Array>): TRet<P.UnwrapCoder<typeof SCTItem>[]> => {
+      encode: (raw: Uint8Array): P.UnwrapCoder<typeof SCTItem>[] => {
         // RFC 6962 section 3.3: X.509 extension carries SignedCertificateTimestampList inside ASN.1 OCTET STRING.
         // The extension decoder usually passes the unwrapped OCTET STRING bytes,
         // and a valid raw two-byte list length can itself start with 0x04; only
         // unwrap when the input is exactly one DER OCTET STRING TLV.
-        const raw = b as Uint8Array;
         let body = raw;
         if (raw.length && raw[0] === 0x04) {
           try {
@@ -1425,14 +1397,10 @@ const SCTListInner = /* @__PURE__ */ (() =>
             if (equalBytes(ASN1.OctetString.encode(inner), raw)) body = inner;
           } catch {}
         }
-        return P.prefix(P.U16BE, P.array(null, P.prefix(P.U16BE, SCTItem))).decode(body) as TRet<
-          P.UnwrapCoder<typeof SCTItem>[]
-        >;
+        return P.prefix(P.U16BE, P.array(null, P.prefix(P.U16BE, SCTItem))).decode(body);
       },
-      decode: (v: TArg<P.UnwrapCoder<typeof SCTItem>[]>): TRet<Uint8Array> =>
-        P.prefix(P.U16BE, P.array(null, P.prefix(P.U16BE, SCTItem))).encode(
-          v as P.UnwrapCoder<typeof SCTItem>[]
-        ) as TRet<Uint8Array>,
+      decode: (v: P.UnwrapCoder<typeof SCTItem>[]): Uint8Array<ArrayBuffer> =>
+        P.prefix(P.U16BE, P.array(null, P.prefix(P.U16BE, SCTItem))).encode(v),
     }),
     (x) => {
       // RFC 6962 section 3.3: SignedCertificateTimestampList.sct_list is <1..2^16-1>.
@@ -1917,12 +1885,10 @@ const KnownCriticalCert = /* @__PURE__ */ (() =>
       return name !== 'issuingDistributionPoint' && name !== 'certificateIssuer';
     })
   ))();
-const keyUsageBits = (
-  bs: TArg<{
-    unused: number;
-    bytes: Uint8Array;
-  }>
-): {
+const keyUsageBits = (bitsrc: {
+  unused: number;
+  bytes: Uint8Array;
+}): {
   digitalSignature: boolean;
   nonRepudiation: boolean;
   keyEncipherment: boolean;
@@ -1937,7 +1903,6 @@ const keyUsageBits = (
   // omitted trailing bits stay false and bits above 8 are undefined. Read the
   // two possible content bytes directly instead of expanding untrusted input
   // into one JavaScript boolean per encoded bit.
-  const bitsrc = bs as { unused: number; bytes: Uint8Array };
   if (bitsrc.unused > 7)
     throw new Error(`KeyUsage BIT STRING invalid unused bits: ${bitsrc.unused}`);
   const used = bitsrc.bytes.length * 8 - bitsrc.unused;
@@ -1988,23 +1953,19 @@ const ExtValueByOID = /* @__PURE__ */ (() =>
   }))();
 const extValueDecode = /* @__PURE__ */ (() => {
   const known = new Set<string>(ExtKnownIDs);
-  return ((id: string, val: TArg<Uint8Array>) =>
-    known.has(id)
-      ? ExtValueByOID.decode(concatBytes(ASN1.OID.encode(id), val as Uint8Array))
-      : undefined) as TRet<
-    (id: string, val: Uint8Array) => P.UnwrapCoder<typeof ExtValueByOID> | undefined
-  >;
+  return (id: string, val: Uint8Array): P.UnwrapCoder<typeof ExtValueByOID> | undefined =>
+    known.has(id) ? ExtValueByOID.decode(concatBytes(ASN1.OID.encode(id), val)) : undefined;
 })();
 
 type X509Api = {
   decode: (der: Uint8Array, opts?: BEROpts) => Cert;
-  encode: (cert: Cert) => Uint8Array;
+  encode: (cert: Cert) => Uint8Array<ArrayBuffer>;
   extensions: (cert: Cert) => CertExt[];
 };
 const X509Api: X509Api = /* @__PURE__ */ deepFreeze({
   // Public certificate wrapper: BER-normalized decode, raw DER re-encode, and
   // best-effort typed extension projection.
-  decode: (der: TArg<Uint8Array>, opts: BEROpts = {}): Cert => {
+  decode: (der: Uint8Array, opts: BEROpts = {}): Cert => {
     const cert = X509C.Certificate.decode(BER.view(der, opts).der);
     // RFC 5280 §4.1 defines Extension as critical BOOLEAN plus extnValue OCTET STRING;
     // raw X509.decode preserves extension bytes, so run that DER shell before returning.
@@ -2017,8 +1978,8 @@ const X509Api: X509Api = /* @__PURE__ */ deepFreeze({
     }
     return cert;
   },
-  encode: (cert: Cert): TRet<Uint8Array> => X509C.Certificate.encode(cert) as TRet<Uint8Array>,
-  extensions: (cert: Cert): TRet<CertExt[]> => {
+  encode: (cert: Cert): Uint8Array<ArrayBuffer> => X509C.Certificate.encode(cert),
+  extensions: (cert: Cert): CertExt[] => {
     const out: CertExt[] = [];
     for (const e of cert.tbs.extensions?.list || []) {
       const body = ExtBody.inner.decode(e.rest);
@@ -2027,11 +1988,11 @@ const X509Api: X509Api = /* @__PURE__ */ deepFreeze({
       if (k) (d as Record<string, unknown>)[k.TAG] = k.data;
       out.push(d);
     }
-    return out as TRet<CertExt[]>;
+    return out;
   },
 });
 /** X.509 certificate DER helpers. */
-export const X509: TRet<X509Api> = X509Api as unknown as TRet<X509Api>;
+export const X509: X509Api = X509Api;
 // Collapse parsed extension state into the CA/pathLen/keyUsage/EKU summary shared by
 // signer and issuer checks; purpose-specific validation still belongs to the callers.
 const certInfo = (
@@ -2093,8 +2054,7 @@ const checkEkuPurpose = (
 // - full RFC 3454 Appendix B.2 case-fold table
 // - RFC 4518 section 2.4 prohibited/unassigned Unicode 3.2 tables
 // - per-AttributeType equality rules such as RFC 5280 section 7.3 domainComponent
-const subjectDer = (cert: Cert): TRet<Uint8Array> =>
-  X509C.Name.encode(cert.tbs.subject) as TRet<Uint8Array>;
+const subjectDer = (cert: Cert): Uint8Array<ArrayBuffer> => X509C.Name.encode(cert.tbs.subject);
 const nameEqual = (a: NameCodec, b: NameCodec): boolean => {
   if (equalBytes(X509C.Name.encode(a), X509C.Name.encode(b))) return true;
   const key = (n: NameCodec): string =>
@@ -2178,8 +2138,7 @@ const ensureCritical = (c: Cert): void => {
   }
 };
 
-const checkSignerInfoShape = (signerInfo: TArg<SignerInfoCodec>): void => {
-  const info = signerInfo as SignerInfoCodec;
+const checkSignerInfoShape = (info: SignerInfoCodec): void => {
   // RFC 5652 section 10.2.5: CMSVersion is v0..v5.
   if (info.version < _0n || info.version > _5n)
     throw new Error(`SignerInfo.version CMSVersion must be in v0..v5, got ${info.version}`);
@@ -2205,12 +2164,12 @@ const checkSignerInfoShape = (signerInfo: TArg<SignerInfoCodec>): void => {
 // Strict CMS SignedData parser: decode ContentInfo->SignedData and enforce the
 // version/content invariants this API relies on before higher-level checks run.
 const cmsSignedData = (
-  src: TArg<Uint8Array>
+  src: Uint8Array
 ): {
   contentInfo: P.UnwrapCoder<typeof CMSX.ContentInfo>;
   signedData: P.UnwrapCoder<typeof CMSX.SignedData>;
 } => {
-  const contentInfo = CMSX.ContentInfo.decode(src as Uint8Array);
+  const contentInfo = CMSX.ContentInfo.decode(src);
   // RFC 5652 section 3: contentType identifies the associated [0] EXPLICIT content payload type.
   // RFC 5652 sections 10.2.6 (UserKeyingMaterial/UKM) and 10.2.7 (OtherKeyAttribute)
   // apply to recipient/key-management flows under EnvelopedData, which are intentionally
@@ -2298,8 +2257,7 @@ const cmsSignerInfo = (
   checkSignerInfoShape(signerInfo);
   return signerInfo;
 };
-const cmsVerifyEc = (der: TArg<Uint8Array>, opts: TArg<CmsVerifyOpts> = {}): CmsVerify => {
-  const cfg = opts as CmsVerifyOpts;
+const cmsVerifyEc = (der: Uint8Array, cfg: CmsVerifyOpts = {}): CmsVerify => {
   // RFC 5280 section 6 support profile in this verifier:
   // - implemented subset: validity windows, issuer chaining, basic constraints, key usage, AKI/SKI linkage,
   //   critical-extension handling, and (when checkSignatures=true) certificate-signature continuity checks.
@@ -2746,8 +2704,7 @@ const cmsVerifyEc = (der: TArg<Uint8Array>, opts: TArg<CmsVerifyOpts> = {}): Cms
     if (!digestAlgParamsOk(da))
       throw new Error('SHA-2 digestAlgorithm params must be absent or NULL');
   };
-  const checkDigestAlg = (a: TArg<CmsAlg>): void => {
-    const alg = a as CmsAlg;
+  const checkDigestAlg = (alg: CmsAlg): void => {
     const da = signerInfo.digestAlg;
     if (signerKind && 'ed' in alg) {
       checkEdDigestParams(signerKind, da, 'SignerInfo', hasSignedAttrs);
@@ -2768,7 +2725,7 @@ const cmsVerifyEc = (der: TArg<Uint8Array>, opts: TArg<CmsVerifyOpts> = {}): Cms
     }
     checkDigestParams();
   };
-  const checkSignedAttrs = (hash?: TArg<(m: Uint8Array) => Uint8Array>): void => {
+  const checkSignedAttrs = (hash?: (m: Uint8Array) => Uint8Array): void => {
     const unsigned = signerInfo.unsignedAttrs || [];
     // This only covers the RFC 5652 core signed-only attributes tracked in the
     // local table; profile-level MUST-signed attrs such as sMIMECapabilities
@@ -2791,21 +2748,21 @@ const cmsVerifyEc = (der: TArg<Uint8Array>, opts: TArg<CmsVerifyOpts> = {}): Cms
     if (attrs.some((a) => a.oid === 'attrCountersignature'))
       throw new Error('countersignature MUST NOT be a signed attribute');
     const getAttrs = (oid: string) => attrs.filter((a) => a.oid === oid);
-    const attrOne = (oid: string, name: string): TRet<AttributeCodec> => {
+    const attrOne = (oid: string, name: string): AttributeCodec => {
       const all = getAttrs(oid);
       if (all.length !== 1)
         throw new Error(
           `signedAttrs MUST include exactly one ${name} attribute, got ${all.length}`
         );
-      return all[0] as TRet<AttributeCodec>;
+      return all[0];
     };
-    const attrZeroOrOne = (oid: string, name: string): TRet<AttributeCodec | undefined> => {
+    const attrZeroOrOne = (oid: string, name: string): AttributeCodec | undefined => {
       const all = getAttrs(oid);
       if (all.length > 1)
         throw new Error(
           `signedAttrs MUST NOT include multiple ${name} attributes, got ${all.length}`
         );
-      return all[0] as TRet<AttributeCodec | undefined>;
+      return all[0];
     };
     // RFC 5652 section 5.6: when signedAttrs exists, content-type attr MUST match encapContentInfo.eContentType.
     const ctAttr = attrOne('attrContentType', 'content-type');
@@ -2821,15 +2778,10 @@ const cmsVerifyEc = (der: TArg<Uint8Array>, opts: TArg<CmsVerifyOpts> = {}): Cms
     // without signature checks may still be used for detached structure/path validation.
     if (content === undefined || !hash) return;
     const got = ASN1.OctetString.decode(mdAttr.values[0]);
-    const exp = (hash as (m: Uint8Array) => Uint8Array)(content);
+    const exp = hash(content);
     if (!equalBytes(got, exp)) throw new Error('messageDigest attribute does not match eContent');
   };
-  const verifyInputs = (
-    a: TArg<CmsAlg>,
-    verifyOne: TArg<(data: Uint8Array) => boolean>
-  ): CmsVerify => {
-    const alg = a as CmsAlg;
-    const verify = verifyOne as (data: Uint8Array) => boolean;
+  const verifyInputs = (alg: CmsAlg, verify: (data: Uint8Array) => boolean): CmsVerify => {
     checkDigestAlg(alg);
     checkSignedAttrs(alg.hash);
     if (signedData.encapContentInfo.eContent === undefined)
@@ -2865,7 +2817,7 @@ const cmsVerifyEc = (der: TArg<Uint8Array>, opts: TArg<CmsVerifyOpts> = {}): Cms
     // RFC 5754 section 3.3: ECDSA-with-SHA2 AlgorithmIdentifier parameters MUST be absent.
     if (signerInfo.signatureAlg.params && sigOid.startsWith('ecdsa-with-'))
       throw new Error('ECDSA signatureAlgorithm params must be absent');
-    return verifyInputs(sig, (data: TArg<Uint8Array>) =>
+    return verifyInputs(sig, (data: Uint8Array) =>
       ecdsaVerifyDer(curve, signerInfo.signature, sig.hash(data), key.publicKey)
     );
   }
@@ -2873,7 +2825,7 @@ const cmsVerifyEc = (der: TArg<Uint8Array>, opts: TArg<CmsVerifyOpts> = {}): Cms
     if (!('ed' in sig)) throw new Error(`unsupported signatureAlgorithm OID ${sigOid}`);
     if (CMS_ALG[tag].sigOid !== sigOid)
       throw new Error(`unsupported signatureAlgorithm OID ${signerInfo.signatureAlg.algorithm}`);
-    return verifyInputs(sig, (data: TArg<Uint8Array>) =>
+    return verifyInputs(sig, (data: Uint8Array) =>
       tag === 'Ed25519'
         ? verifyEd25519Strict(signerInfo.signature, data, key.publicKey)
         : CMS_ALG.Ed448.ed.verify(signerInfo.signature, data, key.publicKey)
@@ -2886,12 +2838,14 @@ type CMSApi = {
     der: Uint8Array,
     opts?: BEROpts
   ) => P.UnwrapCoder<typeof CMSX.ContentInfo> & { ber?: BERDoc };
-  encode: (contentInfo: P.UnwrapCoder<typeof CMSX.ContentInfo> & { ber?: BERDoc }) => Uint8Array;
+  encode: (
+    contentInfo: P.UnwrapCoder<typeof CMSX.ContentInfo> & { ber?: BERDoc }
+  ) => Uint8Array<ArrayBuffer>;
   contentType: (der: Uint8Array, opts?: BEROpts) => string;
   signed: (der: Uint8Array, opts?: BEROpts) => P.UnwrapCoder<typeof CMSX.SignedData>;
   verify: (der: Uint8Array, opts?: CmsVerifyOpts) => CmsVerify;
   detach: (der: Uint8Array, opts?: BEROpts) => CmsDetached;
-  attach: (signature: Uint8Array, content: Uint8Array, opts?: BEROpts) => Uint8Array;
+  attach: (signature: Uint8Array, content: Uint8Array, opts?: BEROpts) => Uint8Array<ArrayBuffer>;
   verifyDetached: (signature: Uint8Array, content: Uint8Array, opts?: CmsVerifyOpts) => CmsVerify;
   sign: (
     content: string | Uint8Array,
@@ -2899,14 +2853,14 @@ type CMSApi = {
     privateKeyPem: string,
     chainPem?: string,
     opts?: CmsSignOpts
-  ) => Uint8Array;
+  ) => Uint8Array<ArrayBuffer>;
   signDetached: (
     content: string | Uint8Array,
     signingCertPem: string,
     privateKeyPem: string,
     chainPem?: string,
     opts?: CmsSignOpts
-  ) => Uint8Array;
+  ) => Uint8Array<ArrayBuffer>;
   compact: {
     sign: (
       content: string | Uint8Array,
@@ -2916,14 +2870,14 @@ type CMSApi = {
         CmsSignOpts,
         'createdTs' | 'extraEntropy' | 'smimeCapabilities' | 'messageDigest' | 'digestAlgorithm'
       >
-    ) => Uint8Array;
+    ) => Uint8Array<ArrayBuffer>;
     build: (
       content: string | Uint8Array,
       signature: Uint8Array,
       signingCertPem: string,
       chainPem?: string,
       opts?: CmsCompactBuildOpts
-    ) => Uint8Array;
+    ) => Uint8Array<ArrayBuffer>;
   };
 };
 type CmsCompactBuildOpts = Pick<
@@ -2981,7 +2935,7 @@ const SMIME_CAPS_REQUIRES_PARAMS = /* @__PURE__ */ new Set([
   // RFC 5990 section 2.4: id-rsa-kem SMIMECapability MUST include GenericHybridParameters.
   'rsaKem',
 ]);
-const cmsSmimeCapabilities = (names: string[]): TRet<Uint8Array> =>
+const cmsSmimeCapabilities = (names: string[]): Uint8Array<ArrayBuffer> =>
   // This string-only helper can only build parameter-free SMIMECapability
   // values; RFC 3851 §2.5.2.1 RC2, RFC 3278 §7 ECC key agreement, and
   // RFC 5990 §2.4 RSA-KEM all need parameters and must not flow through the
@@ -3007,23 +2961,19 @@ const cmsSmimeCapabilities = (names: string[]): TRet<Uint8Array> =>
         throw new Error(`S/MIME capability ${name} requires parameters`);
       return { capabilityID };
     }),
-  }) as TRet<Uint8Array>;
+  });
 type CmsSignerType = { tag: 'EC'; curve: Curve; alg: CmsAlg } | { tag: EdKind; alg: CmsAlg };
 const cmsAttrs = (
-  data: TArg<Uint8Array>,
-  algHash: TArg<HashAlg>,
+  data: Uint8Array,
+  hash: HashAlg,
   createdTs: number | undefined,
   smimeCapabilities: string[] | undefined,
-  messageDigest: TArg<Uint8Array | undefined>
-): TRet<AttributeCodec[]> => {
-  const hash = algHash as HashAlg;
-  const msgDigest = messageDigest as Uint8Array | undefined;
+  msgDigest: Uint8Array | undefined
+): AttributeCodec[] => {
   // This builder only emits the current id-data signedAttrs subset for the
   // public sign path: mandatory content-type/message-digest plus optional
   // signing-time and sMIMECapabilities when the caller asks for them.
-  const attrs: AttributeCodec[] = [
-    { oid: 'attrContentType', values: [ASN1.OID.encode('data') as StrictBytes] },
-  ];
+  const attrs: AttributeCodec[] = [{ oid: 'attrContentType', values: [ASN1.OID.encode('data')] }];
   if (createdTs !== undefined) {
     if (!Number.isSafeInteger(createdTs))
       throw new Error(`expected safe integer createdTs in UNIX milliseconds, got ${createdTs}`);
@@ -3034,14 +2984,14 @@ const cmsAttrs = (
   }
   attrs.push({
     oid: 'attrMessageDigest',
-    values: [ASN1.OctetString.encode(msgDigest || hash(data as Uint8Array)) as StrictBytes],
+    values: [ASN1.OctetString.encode(msgDigest || hash(data))],
   });
   if (smimeCapabilities && smimeCapabilities.length)
     attrs.push({
       oid: 'attrSMIMECapabilities',
-      values: [cmsSmimeCapabilities(smimeCapabilities) as StrictBytes],
+      values: [cmsSmimeCapabilities(smimeCapabilities)],
     });
-  return attrs as TRet<AttributeCodec[]>;
+  return attrs;
 };
 const cmsCertSet = (leaf: Cert, chain: Cert[]) => {
   // RFC 5652 section 10.2.3: CertificateSet ::= SET OF CertificateChoices.
@@ -3070,18 +3020,15 @@ const cmsCertSet = (leaf: Cert, chain: Cert[]) => {
   return out.map((x) => x.v);
 };
 const cmsBuild = (
-  data: TArg<Uint8Array>,
+  rawData: Uint8Array,
   leaf: Cert,
   chain: Cert[],
-  attrs: TArg<AttributeCodec[]>,
-  signature: TArg<Uint8Array>,
+  rawAttrs: AttributeCodec[],
+  sig: Uint8Array,
   digestAlgorithm: string,
   signatureAlgorithm: string,
   digestParams: TLVNode | undefined
-): TRet<Uint8Array> => {
-  const rawData = data as StrictBytes;
-  const rawAttrs = attrs as AttributeCodec[];
-  const sig = signature as StrictBytes;
+): Uint8Array<ArrayBuffer> => {
   // This is the current one-signer attached id-data assembler for the public
   // compact/sign path; versioning and identifier choices stay fixed here and
   // broader CMS compatibility is handled in surrounding helpers.
@@ -3109,44 +3056,42 @@ const cmsBuild = (
   };
   const contentInfo = {
     contentType: 'signedData',
-    content: CMSX.SignedData.encode(signedData) as StrictBytes,
+    content: CMSX.SignedData.encode(signedData),
   };
-  return CMSX.ContentInfo.encode(contentInfo) as TRet<Uint8Array>;
+  return CMSX.ContentInfo.encode(contentInfo);
 };
 const ecdsaVerifyDer = (
   curve: Curve,
-  signature: TArg<Uint8Array>,
-  msgHash: TArg<Uint8Array>,
-  publicKey: TArg<Uint8Array>
+  sig: Uint8Array,
+  msgHash: Uint8Array,
+  publicKey: Uint8Array
 ): boolean => {
   // This is the strict DER ECDSA-Sig-Value gate plus curve verify step; the
   // caller still binds the hash algorithm and signer curve before reaching it.
-  const sig = signature as Uint8Array;
   // Raw DER ECDSA signature pair shape only; scalar range and curve-specific
   // validity stay with the later signature verification step.
   ASN1.ECDSASig.decode(sig);
-  return ecCurve(curve).verify(sig, msgHash as Uint8Array, publicKey as Uint8Array, {
+  return ecCurve(curve).verify(sig, msgHash, publicKey, {
     format: 'der',
     lowS: false,
     prehash: false,
   });
 };
 const cmsSignCtx = (
-  content: TArg<string | Uint8Array>,
+  input: string | Uint8Array,
   signingCertPem: string,
   createdTs: number | undefined,
   smimeCapabilities: string[] | undefined,
-  messageDigest: TArg<Uint8Array | undefined>,
+  messageDigest: Uint8Array | undefined,
   digestAlgorithm: string | undefined
-): TRet<{
+): {
   data: Uint8Array;
   leaf: Cert;
   signer: CmsSignerType;
   digestHash: HashAlg;
   attrs: AttributeCodec[];
-  toSign: Uint8Array;
-}> => {
-  const input = content as string | Uint8Array;
+  toSign: Uint8Array<ArrayBuffer>;
+} => {
   // String input takes the S/MIME text convenience path here: line endings are
   // canonicalized to CRLF before UTF-8 encoding, while Uint8Array is treated
   // as already-canonical content bytes for CMS signedAttrs and eContent.
@@ -3185,27 +3130,16 @@ const cmsSignCtx = (
   if (!digestHash) throw new Error(`unsupported digestAlgorithm OID ${digestAlgorithm}`);
   const attrs = cmsAttrs(data, digestHash, createdTs, smimeCapabilities, messageDigest);
   const toSign = ASN1.set(CMSX.Attribute).encode(attrs);
-  return { data, leaf, signer, digestHash, attrs, toSign } as TRet<{
-    data: Uint8Array;
-    leaf: Cert;
-    signer: CmsSignerType;
-    digestHash: HashAlg;
-    attrs: AttributeCodec[];
-    toSign: Uint8Array;
-  }>;
+  return { data, leaf, signer, digestHash, attrs, toSign };
 };
 const cmsCompactSign = (
-  signer: TArg<CmsSignerType>,
+  sign: CmsSignerType,
   leaf: Cert,
   privateKeyPem: string,
-  toSign: TArg<Uint8Array>,
-  digestHash: TArg<HashAlg>,
-  extraEntropy: TArg<boolean | Uint8Array | undefined>
-): TRet<Uint8Array> => {
-  const sign = signer as CmsSignerType;
-  const msg = toSign as Uint8Array;
-  const hash = digestHash as HashAlg;
-  const entropy = extraEntropy as boolean | Uint8Array | undefined;
+  msg: Uint8Array,
+  hash: HashAlg,
+  entropy: boolean | Uint8Array | undefined
+): Uint8Array<ArrayBuffer> => {
   // This helper is the compact-sign emission boundary: require PKCS#8
   // PRIVATE KEY input, confirm the private key matches the leaf cert, then
   // emit either DER ECDSA-Sig-Value or raw EdDSA signature bytes.
@@ -3226,10 +3160,10 @@ const cmsCompactSign = (
       format: 'der',
       lowS: false,
       extraEntropy: entropy === undefined ? true : entropy,
-    }) as TRet<Uint8Array>;
+    });
   }
   if (keyTag !== sign.tag || kk.kind !== sign.tag) throw new Error('cmsSign key type mismatch');
-  return CMS_ALG[sign.tag].ed.sign(msg, kk.secretKey) as TRet<Uint8Array>;
+  return CMS_ALG[sign.tag].ed.sign(msg, kk.secretKey);
 };
 
 /**
@@ -3241,9 +3175,9 @@ const cmsCompactSign = (
  */
 const CMSApiImpl: CMSApi = /* @__PURE__ */ deepFreeze({
   decode: (
-    der: TArg<Uint8Array>,
-    opts: TArg<BEROpts> = {}
-  ): TRet<P.UnwrapCoder<typeof CMSX.ContentInfo> & { ber?: BERDoc }> => {
+    der: Uint8Array,
+    opts: BEROpts = {}
+  ): P.UnwrapCoder<typeof CMSX.ContentInfo> & { ber?: BERDoc } => {
     const ber = BER.view(der, opts);
     const contentInfo = CMSX.ContentInfo.decode(ber.der) as P.UnwrapCoder<
       typeof CMSX.ContentInfo
@@ -3251,30 +3185,22 @@ const CMSApiImpl: CMSApi = /* @__PURE__ */ deepFreeze({
       ber?: BERDoc;
     };
     contentInfo.ber = ber;
-    return contentInfo as TRet<P.UnwrapCoder<typeof CMSX.ContentInfo> & { ber?: BERDoc }>;
+    return contentInfo;
   },
   encode: (
-    contentInfo: TArg<P.UnwrapCoder<typeof CMSX.ContentInfo> & { ber?: BERDoc }>
-  ): TRet<Uint8Array> => {
-    const ci = contentInfo as P.UnwrapCoder<typeof CMSX.ContentInfo> & { ber?: BERDoc };
+    ci: P.UnwrapCoder<typeof CMSX.ContentInfo> & { ber?: BERDoc }
+  ): Uint8Array<ArrayBuffer> => {
     const der = CMSX.ContentInfo.encode(ci);
     const ber = ci.ber;
-    if (!ber) return der as TRet<Uint8Array>;
-    return BER.encode(ber.nodes, der) as TRet<Uint8Array>;
+    if (!ber) return der;
+    return BER.encode(ber.nodes, der);
   },
-  contentType: (der: TArg<Uint8Array>, opts: TArg<BEROpts> = {}) =>
-    CMSApiImpl.decode(der, opts).contentType,
-  signed: (
-    der: TArg<Uint8Array>,
-    opts: TArg<BEROpts> = {}
-  ): TRet<P.UnwrapCoder<typeof CMSX.SignedData>> => {
-    return cmsSignedData(BER.view(der, opts).der).signedData as TRet<
-      P.UnwrapCoder<typeof CMSX.SignedData>
-    >;
+  contentType: (der: Uint8Array, opts: BEROpts = {}) => CMSApiImpl.decode(der, opts).contentType,
+  signed: (der: Uint8Array, opts: BEROpts = {}): P.UnwrapCoder<typeof CMSX.SignedData> => {
+    return cmsSignedData(BER.view(der, opts).der).signedData;
   },
-  verify: (der: TArg<Uint8Array>, opts: TArg<CmsVerifyOpts> = {}): CmsVerify =>
-    cmsVerifyEc(der, opts),
-  detach: (der: TArg<Uint8Array>, opts: TArg<BEROpts> = {}): TRet<CmsDetached> => {
+  verify: (der: Uint8Array, opts: CmsVerifyOpts = {}): CmsVerify => cmsVerifyEc(der, opts),
+  detach: (der: Uint8Array, opts: BEROpts = {}): CmsDetached => {
     // RFC 5652 section 5.2: detached signatures are represented by absent eContent.
     const { contentInfo, signedData } = cmsSignedData(BER.view(der, opts).der);
     if (signedData.encapContentInfo.eContent === undefined)
@@ -3282,39 +3208,38 @@ const CMSApiImpl: CMSApi = /* @__PURE__ */ deepFreeze({
     const content = signedData.encapContentInfo.eContent;
     const certs = cmsCerts(signedData);
     signedData.encapContentInfo.eContent = undefined;
-    contentInfo.content = CMSX.SignedData.encode(signedData) as StrictBytes;
+    contentInfo.content = CMSX.SignedData.encode(signedData);
     return {
       content,
       signature: CMSX.ContentInfo.encode(contentInfo),
       certs,
-    } as TRet<CmsDetached>;
+    };
   },
   attach: (
-    signature: TArg<Uint8Array>,
-    content: TArg<Uint8Array>,
-    opts: TArg<BEROpts> = {}
-  ): TRet<Uint8Array> => {
+    signature: Uint8Array,
+    content: Uint8Array,
+    opts: BEROpts = {}
+  ): Uint8Array<ArrayBuffer> => {
     // RFC 5652 section 5.2: attached form carries eContent as OCTET STRING value bytes.
     const { contentInfo, signedData } = cmsSignedData(BER.view(signature, opts).der);
     if (signedData.encapContentInfo.eContent !== undefined)
       throw new Error('CMS.attach expects detached signature with absent eContent');
-    signedData.encapContentInfo.eContent = content as StrictBytes;
-    contentInfo.content = CMSX.SignedData.encode(signedData) as StrictBytes;
-    return CMSX.ContentInfo.encode(contentInfo) as TRet<Uint8Array>;
+    signedData.encapContentInfo.eContent = content;
+    contentInfo.content = CMSX.SignedData.encode(signedData);
+    return CMSX.ContentInfo.encode(contentInfo);
   },
   verifyDetached: (
-    signature: TArg<Uint8Array>,
-    content: TArg<Uint8Array>,
-    opts: TArg<CmsVerifyOpts> = {}
+    signature: Uint8Array,
+    content: Uint8Array,
+    opts: CmsVerifyOpts = {}
   ): CmsVerify => cmsVerifyEc(CMSApiImpl.attach(signature, content, opts), opts),
   sign: (
-    content: TArg<string | Uint8Array>,
+    content: string | Uint8Array,
     signingCertPem: string,
     privateKeyPem: string,
     chainPem = '',
-    opts: TArg<CmsSignOpts> = {}
-  ): TRet<Uint8Array> => {
-    const cfg = opts as CmsSignOpts;
+    cfg: CmsSignOpts = {}
+  ): Uint8Array<ArrayBuffer> => {
     const compactOpts = {
       createdTs: cfg.createdTs,
       smimeCapabilities: cfg.smimeCapabilities,
@@ -3335,33 +3260,27 @@ const CMSApiImpl: CMSApi = /* @__PURE__ */ deepFreeze({
       signingCertPem,
       chainPem,
       compactBuildOpts
-    ) as TRet<Uint8Array>;
+    );
   },
   signDetached: (
-    content: TArg<string | Uint8Array>,
+    content: string | Uint8Array,
     signingCertPem: string,
     privateKeyPem: string,
     chainPem = '',
-    opts: TArg<CmsSignOpts> = {}
-  ): TRet<Uint8Array> =>
+    opts: CmsSignOpts = {}
+  ): Uint8Array<ArrayBuffer> =>
     CMSApiImpl.detach(CMSApiImpl.sign(content, signingCertPem, privateKeyPem, chainPem, opts))
-      .signature as TRet<Uint8Array>,
+      .signature,
   compact: {
     sign: (
-      content: TArg<string | Uint8Array>,
+      content: string | Uint8Array,
       signingCertPem: string,
       privateKeyPem: string,
-      opts: TArg<
-        Pick<
-          CmsSignOpts,
-          'createdTs' | 'extraEntropy' | 'smimeCapabilities' | 'messageDigest' | 'digestAlgorithm'
-        >
-      > = {}
-    ): TRet<Uint8Array> => {
-      const cfg = opts as Pick<
+      cfg: Pick<
         CmsSignOpts,
         'createdTs' | 'extraEntropy' | 'smimeCapabilities' | 'messageDigest' | 'digestAlgorithm'
-      >;
+      > = {}
+    ): Uint8Array<ArrayBuffer> => {
       const c = cmsSignCtx(
         content,
         signingCertPem,
@@ -3380,14 +3299,12 @@ const CMSApiImpl: CMSApi = /* @__PURE__ */ deepFreeze({
       );
     },
     build: (
-      content: TArg<string | Uint8Array>,
-      signature: TArg<Uint8Array>,
+      content: string | Uint8Array,
+      sig: Uint8Array,
       signingCertPem: string,
       chainPem = '',
-      opts: TArg<CmsCompactBuildOpts> = {}
-    ): TRet<Uint8Array> => {
-      const cfg = opts as CmsCompactBuildOpts;
-      const sig = signature as Uint8Array;
+      cfg: CmsCompactBuildOpts = {}
+    ): Uint8Array<ArrayBuffer> => {
       const c = cmsSignCtx(
         content,
         signingCertPem,
@@ -3462,7 +3379,7 @@ const CMSApiImpl: CMSApi = /* @__PURE__ */ deepFreeze({
         c.leaf,
         chain,
         c.attrs,
-        signature,
+        sig,
         digestAlgorithm,
         signatureAlgorithm,
         digestParams
@@ -3471,7 +3388,7 @@ const CMSApiImpl: CMSApi = /* @__PURE__ */ deepFreeze({
   },
 });
 /** CMS SignedData helpers for X.509 certificates. */
-export const CMS: TRet<CMSApi> = CMSApiImpl as unknown as TRet<CMSApi>;
+export const CMS: CMSApi = CMSApiImpl;
 // Narrow explicit test-only hook surface for focused review artifacts; keep this
 // list intentional so helper exposure does not silently widen the public API.
 export const __TEST: {

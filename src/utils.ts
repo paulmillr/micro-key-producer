@@ -4,7 +4,7 @@
  * @module
  */
 import { randomBytes as nobleRandomBytes } from '@noble/hashes/utils.js';
-import { base64, type TArg } from '@scure/base';
+import { base64 } from '@scure/base';
 import * as P from 'micro-packed';
 
 export type { TArg, TRet } from '@scure/base';
@@ -123,7 +123,7 @@ export function base64armor<T>(
   name: string,
   lineLen: number,
   inner: P.CoderType<T>,
-  checksum?: TArg<(data: Uint8Array) => Uint8Array>
+  checksum?: (data: Uint8Array<ArrayBuffer>) => Uint8Array
 ): P.Coder<T, string> {
   if (typeof name !== 'string') throw new TypeError('name must be a string');
   if (name.length === 0) throw new RangeError('name must be a non-empty string');
@@ -133,7 +133,6 @@ export function base64armor<T>(
   if (!P.utils.isCoder(inner)) throw new TypeError('inner must be a valid base coder');
   if (checksum !== undefined && typeof checksum !== 'function')
     throw new TypeError('checksum must be a function or undefined');
-  const checksumFn = checksum as ((data: TArg<Uint8Array>) => Uint8Array) | undefined;
   const codes = { caretReset: 13, newline: 10 };
   const nl = String.fromCharCode(codes.newline);
   const r = String.fromCharCode(codes.caretReset);
@@ -150,7 +149,7 @@ export function base64armor<T>(
         if (s.length) lines.push(encoded.slice(i, i + lineLen) + nl);
       }
       let body = lines.join('');
-      if (checksumFn) body += '=' + base64.encode(checksumFn(data)) + nl;
+      if (checksum) body += '=' + base64.encode(checksum(data)) + nl;
       return markBegin + nl + nl + body + markEnd + nl;
     },
     decode(s: string): T {
@@ -173,10 +172,10 @@ export function base64armor<T>(
       // When a checksum callback is supplied and a trailing `=...` line exists,
       // verify it strictly. Absence remains accepted for checksumless RFC 9580
       // armor vectors; protocols requiring a checksum must enforce it above.
-      if (checksumFn && lines[last].startsWith('=')) {
+      if (checksum && lines[last].startsWith('=')) {
         const body = base64.decode(lines.slice(0, -1).join(''));
         const cs = lines[last].slice(1);
-        const realCS = base64.encode(checksumFn(body));
+        const realCS = base64.encode(checksum(body));
         if (realCS !== cs) throw new Error('invalid checksum ' + cs + 'instead of ' + realCS);
         return inner.decode(body);
       }

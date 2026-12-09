@@ -11,7 +11,6 @@ import {
   numberToBytesBE,
   numberToVarBytesBE,
 } from '@noble/curves/utils.js';
-import { type TArg, type TRet } from '@scure/base';
 import { astring, deepFreeze } from './utils.ts';
 
 const _0n = /* @__PURE__ */ BigInt(0);
@@ -301,7 +300,7 @@ class Mask {
     this.cardinality = this.sets.reduce((acc, i) => acc * BigInt(i.size), _1n);
     this.entropy = cardinalityBits(this.cardinality);
   }
-  apply(entropy: TArg<Uint8Array>): ApplyResult {
+  apply(entropy: Uint8Array): ApplyResult {
     // There should be at least x2 more bits in entropy than required for mask to avoid modulo bias, since
     // it basically (% this.cardinality)
     if (this.cardinality >= _2n ** BigInt((8 * entropy.length) / 2))
@@ -320,7 +319,7 @@ class Mask {
       .join('');
     return { password, entropyLeft };
   }
-  inverse({ password, entropyLeft }: ApplyResult): Uint8Array {
+  inverse({ password, entropyLeft }: ApplyResult): Uint8Array<ArrayBuffer> {
     password = astring(password, 'password');
     const chars = password.split('');
     if (chars.length !== this.sets.length) throw new Error('password length does not match mask');
@@ -355,7 +354,7 @@ class Mask {
  * mask('cv1').apply(new Uint8Array(8)).password;
  * ```
  */
-export const mask = (mask: string): TRet<Mask> => new Mask(mask) as unknown as TRet<Mask>;
+export const mask = (mask: string): Mask => new Mask(mask);
 
 /*
 Apple Passwords generated-strong-password format:
@@ -428,10 +427,7 @@ for (let upper = 0; upper < 17; upper++) {
 /** Public shape of a compiled password mask. */
 export type MaskType = { [K in keyof Mask]: Mask[K] };
 
-const compileSecureMask = (
-  masks: string[],
-  alphabets: Record<string, Set<string>>
-): TRet<MaskType> => {
+const compileSecureMask = (masks: string[], alphabets: Record<string, Set<string>>): MaskType => {
   const size = BigInt(masks.length);
   const concreteMask = (mask: string): Mask => new Mask(mask, alphabets);
   const cardinality = concreteMask(masks[0]).cardinality * size;
@@ -441,7 +437,7 @@ const compileSecureMask = (
     cardinality,
     entropy: cardinalityBits(cardinality),
     estimate: () => estimateAttack(cardinality),
-    apply: (entropy: TArg<Uint8Array>): ApplyResult => {
+    apply: (entropy: Uint8Array): ApplyResult => {
       // The README API uses a fixed randomBytes(32) seed, so preserve that width
       // instead of dropping leading zero bytes.
       entropy = abytes(entropy, seedLen, 'entropy');
@@ -451,7 +447,7 @@ const compileSecureMask = (
       const idx = Number(entropyLeft % size);
       return concreteMask(masks[idx]).apply(numberToBytesBE(entropyLeft / size, seedLen));
     },
-    inverse(res: ApplyResult) {
+    inverse(res: ApplyResult): Uint8Array<ArrayBuffer> {
       const chars = res.password.split('');
       const maskStr = chars
         .map((i) => {
@@ -470,7 +466,7 @@ const compileSecureMask = (
       const entropyNum = bytesToNumberBE(entropy);
       return numberToBytesBE(entropyNum * size + BigInt(idx), seedLen);
     },
-  }) as unknown as TRet<MaskType>;
+  });
 };
 
 /**
@@ -484,7 +480,7 @@ const compileSecureMask = (
  * const pass = secureMask.apply(seed).password;
  * ```
  */
-export const secureMask: TRet<MaskType> = /* @__PURE__ */ (() => {
+export const secureMask: MaskType = /* @__PURE__ */ (() => {
   return compileSecureMask(secureMasks, appleAlphabet);
 })();
 
@@ -493,6 +489,6 @@ export const secureMask: TRet<MaskType> = /* @__PURE__ */ (() => {
  * Use only to reproduce or recover passwords that were derived with those versions.
  * New passwords should use {@link secureMask}.
  */
-export const legacySecureMask: TRet<MaskType> = /* @__PURE__ */ (() => {
+export const legacySecureMask: MaskType = /* @__PURE__ */ (() => {
   return compileSecureMask(legacySecureMasks, alphabet);
 })();
