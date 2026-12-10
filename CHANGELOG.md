@@ -1,5 +1,12 @@
 # Changelog for micro-key-producer
 
+## 0.11.0 (unreleased)
+
+- Massively simplify types. **Requires typescript 5.7+.** All input and return types
+  have dropped temporary TArg / TRet wrappers, which ensured work on older typescript 5.6.
+- Upgrade noble-ciphers, noble-curves and noble-hashes to 2.5.0
+- Upgrade scure-base to 2.5.1 and micro-packed to 0.12.0
+
 ## 0.10.2 (2026-08-29)
 
 - Upgrade micro-packed
