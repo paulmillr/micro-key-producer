@@ -2648,14 +2648,13 @@ function getCerts(edPriv: Bytes, cvPriv: Bytes, user: string, createdAt: number)
  * @returns ASCII-armored public key block.
  * @throws If the supplied key material or timestamp cannot be encoded as OpenPGP packets. {@link Error}
  * @example
- * Build the public OpenPGP block from the signing key and its Curve25519 subkey.
+ * Build the public OpenPGP block from the signing key and an independent Curve25519 subkey.
  * ```ts
  * import { randomBytes } from '@noble/hashes/utils.js';
  * import { formatPublic } from 'micro-key-producer/pgp.js';
- * import { ed25519 } from '@noble/curves/ed25519.js';
- * const seed = randomBytes(32);
- * const cvPriv = ed25519.utils.getExtendedPublicKey(seed).head;
- * formatPublic(seed, cvPriv, 'alice@example.com', 0);
+ * const edPriv = randomBytes(32);
+ * const cvPriv = randomBytes(32);
+ * formatPublic(edPriv, cvPriv, 'alice@example.com', 0);
  * ```
  */
 export function formatPublic(
@@ -2691,14 +2690,13 @@ export function formatPublic(
  * @returns ASCII-armored private key block.
  * @throws If the supplied key material or timestamp cannot be encoded as OpenPGP packets. {@link Error}
  * @example
- * Build the password-protected private key block and matching encryption subkey.
+ * Build the password-protected private key block and an independent encryption subkey.
  * ```ts
  * import { randomBytes } from '@noble/hashes/utils.js';
  * import { formatPrivate } from 'micro-key-producer/pgp.js';
- * import { ed25519 } from '@noble/curves/ed25519.js';
- * const seed = randomBytes(32);
- * const cvPriv = ed25519.utils.getExtendedPublicKey(seed).head;
- * formatPrivate(seed, cvPriv, 'alice@example.com', 'password');
+ * const edPriv = randomBytes(32);
+ * const cvPriv = randomBytes(32);
+ * formatPrivate(edPriv, cvPriv, 'alice@example.com', 'password');
  * ```
  */
 export function formatPrivate(
@@ -2734,16 +2732,21 @@ export function formatPrivate(
   // Keep this wrapper as the fixed v4 transferable-secret-key packet sequence;
   // local normalization converts the Curve25519 secret from native little-endian
   // bytes to the fixed-width big-endian MPI input that `createPrivKey()` expects.
-  const cvPrivLE = P.U256BE.encode(P.U256LE.decode(cvPriv));
-  const cvSecret = createPrivKey(
-    'secretSubkey',
-    cvPubPacket,
-    cvPrivLE,
-    password,
-    cvSalt,
-    cvIV,
-    protection
-  );
+  const cvPrivBE = P.U256BE.encode(P.U256LE.decode(cvPriv));
+  let cvSecret: SecretKeyType;
+  try {
+    cvSecret = createPrivKey(
+      'secretSubkey',
+      cvPubPacket,
+      cvPrivBE,
+      password,
+      cvSalt,
+      cvIV,
+      protection
+    );
+  } finally {
+    cvPrivBE.fill(0);
+  }
   return privArmor.encode([
     { TAG: 'secretKey', data: edSecret },
     { TAG: 'userId', data: user },
@@ -2751,6 +2754,19 @@ export function formatPrivate(
     { TAG: 'secretSubkey', data: cvSecret },
     { TAG: 'signature', data: cvCert },
   ]);
+}
+
+const CV25519_SUBKEY_INFO = /* @__PURE__ */ utf8.decode('micro-key-producer/pgp-cv25519-v1');
+function deriveCv25519Private(edPrivKey: Bytes): Bytes {
+  // Derive the Curve25519 encryption subkey independently via domain-separated HKDF
+  // instead of reusing Ed25519's expanded signing scalar (`getExtendedPublicKey().head`),
+  // so subkey compromise or subkey-only export cannot forge primary Ed25519 signatures.
+  const raw = hkdf(sha256, edPrivKey, undefined, CV25519_SUBKEY_INFO, 32);
+  // RFC 7748 §5 / RFC 9580 §9.2.1: clamp Curve25519Legacy scalar before MPI serialization.
+  raw[0] &= 248;
+  raw[31] &= 127;
+  raw[31] |= 64;
+  return raw;
 }
 
 /**
@@ -2801,10 +2817,14 @@ export function getKeyId(
 } {
   edPrivKey = abytes(edPrivKey, 32, 'edPrivKey');
   validateDate(createdAt, 'createdAt');
-  // Reuse the same expanded-head -> Curve25519 sibling derivation as
+  // Reuse the same domain-separated Curve25519 subkey derivation as
   // `getKeys()` so standalone fingerprint/key-id queries match emitted bundles.
-  const { head: cvPrivate } = ed25519.utils.getExtendedPublicKey(edPrivKey);
-  return getPublicPackets(edPrivKey, cvPrivate, createdAt);
+  const cvPrivate = deriveCv25519Private(edPrivKey);
+  try {
+    return getPublicPackets(edPrivKey, cvPrivate, createdAt);
+  } finally {
+    cvPrivate.fill(0);
+  }
 }
 
 /**
@@ -2846,14 +2866,18 @@ export function getKeys(
   user = astring(user, 'user');
   if (password !== undefined) password = astring(password, 'password');
   validateDate(createdAt, 'createdAt');
-  // Derive the Curve25519 sibling once and reuse it for the key-id lookup plus
-  // both armor writers so exported artifacts stay aligned for one seed/date pair.
-  const { head: cvPrivate } = ed25519.utils.getExtendedPublicKey(privKey);
-  const { keyId, fingerprint } = getPublicPackets(privKey, cvPrivate, createdAt);
-  const publicKey = formatPublic(privKey, cvPrivate, user, createdAt);
-  // The slow part
-  const privateKey = formatPrivate(privKey, cvPrivate, user, password, createdAt, opts);
-  return { keyId, fingerprint, privateKey, publicKey };
+  // Derive the independent Curve25519 encryption subkey once and reuse it for
+  // key-id lookup plus both armor writers so exported artifacts stay aligned.
+  const cvPrivate = deriveCv25519Private(privKey);
+  try {
+    const { keyId, fingerprint } = getPublicPackets(privKey, cvPrivate, createdAt);
+    const publicKey = formatPublic(privKey, cvPrivate, user, createdAt);
+    // The slow part
+    const privateKey = formatPrivate(privKey, cvPrivate, user, password, createdAt, opts);
+    return { keyId, fingerprint, privateKey, publicKey };
+  } finally {
+    cvPrivate.fill(0);
+  }
 }
 
 /**
