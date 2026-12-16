@@ -1,6 +1,6 @@
 {
   "name": "@paulmillr/micro-key-producer",
-  "version": "0.10.2",
+  "version": "0.11.0",
   "exports": {
     ".": "./src/index.ts",
     "./asn1.js": "./src/asn1.ts",
