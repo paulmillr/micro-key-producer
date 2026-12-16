@@ -4,6 +4,7 @@
 
 - Massively simplify types. **Requires typescript 5.7+.** All input and return types
   have dropped temporary TArg / TRet wrappers, which ensured work on older typescript 5.6.
+- pgp: derive Curve25519 encryption subkey independently via HKDF-SHA256 instead of reusing the primary Ed25519 signing scalar
 - Upgrade noble-ciphers, noble-curves and noble-hashes to 2.5.0
 - Upgrade scure-base to 2.5.1 and micro-packed to 0.12.0
 

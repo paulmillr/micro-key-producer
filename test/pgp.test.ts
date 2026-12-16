@@ -1,5 +1,5 @@
 import { cfb, gcm } from '@noble/ciphers/aes.js';
-import { ed25519 } from '@noble/curves/ed25519.js';
+import { ed25519, x25519 } from '@noble/curves/ed25519.js';
 import { argon2id } from '@noble/hashes/argon2.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { md5, ripemd160, sha1 } from '@noble/hashes/legacy.js';
@@ -100,7 +100,7 @@ const deriveKey = (
   for (let r = 0; r < rounds; r++) {
     const h = hashC.create();
     if (r > 0) h.update(new Uint8Array(r));
-    for (let c = Math.max(count, data.length); c > 0; ) {
+    for (let c = Math.max(count, data.length); c > 0;) {
       const take = Math.min(c, data.length);
       h.update(data.subarray(0, take));
       c -= take;
@@ -390,7 +390,7 @@ const dropSignatureCreationTime = (sig: string) => {
   const hashedStart = 6;
   const hashedEnd = hashedStart + hashedLen;
   let pos = hashedStart;
-  for (; pos < hashedEnd; ) {
+  for (; pos < hashedEnd;) {
     const first = body[pos];
     let len;
     let lenLen;
@@ -1574,11 +1574,20 @@ describe('pgp', () => {
       pgp.decodeSecretKey(PWD, protectedKeys[0].data, 'secretKey'),
       bytesToBigInt(seed)
     );
-    const cvPriv = ed25519.utils.getExtendedPublicKey(seed).head;
-    deepStrictEqual(
-      pgp.decodeSecretKey(PWD, protectedKeys[1].data, 'secretSubkey'),
-      bytesToBigInt(P.U256BE.encode(P.U256LE.decode(cvPriv)))
+    const cvPriv = hkdf(
+      sha256,
+      seed,
+      undefined,
+      utf8.decode('micro-key-producer/pgp-cv25519-v1'),
+      32
     );
+    cvPriv[0] &= 248;
+    cvPriv[31] &= 127;
+    cvPriv[31] |= 64;
+    const subkeySecret = pgp.decodeSecretKey(PWD, protectedKeys[1].data, 'secretSubkey');
+    deepStrictEqual(subkeySecret, bytesToBigInt(P.U256BE.encode(P.U256LE.decode(cvPriv))));
+    const edHead = ed25519.utils.getExtendedPublicKey(seed).head;
+    notDeepStrictEqual(subkeySecret, bytesToBigInt(P.U256BE.encode(P.U256LE.decode(edHead))));
     throws(() => pgp.getKeys(seed, NAME_EMAIL, PWD, 0, { protection: 'x' as never }));
     throws(() => pgp.getKeys(seed, NAME_EMAIL, PWD, 0, 42 as never));
   });
@@ -1953,6 +1962,38 @@ describe('pgp', () => {
     const raw = concatBytes(Uint8Array.of(0xc5), pgp.PacketLen.encode(body.length), body);
     throws(() => pgp.Stream.decode(raw));
   });
+  it('derives Curve25519 encryption subkey independently from primary Ed25519 signing scalar', () => {
+    const id = pgp.getKeyId(seed, 0);
+    const keys = pgp.getKeys(seed, NAME_EMAIL, undefined, 0);
+    const pubPackets = pgp.pubArmor.decode(keys.publicKey);
+    const privPackets = pgp.privArmor.decode(keys.privateKey);
+    const pubSubkey = pubPackets.find((p) => p.TAG === 'publicSubkey');
+    const secSubkey = privPackets.find((p) => p.TAG === 'secretSubkey');
+    if (!pubSubkey || pubSubkey.TAG !== 'publicSubkey') throw new Error('missing publicSubkey');
+    if (!secSubkey || secSubkey.TAG !== 'secretSubkey') throw new Error('missing secretSubkey');
+    deepStrictEqual(
+      pgp.PubKeyPacket.encode(pubSubkey.data),
+      pgp.PubKeyPacket.encode(id.cvPubPacket)
+    );
+    const edHead = ed25519.utils.getExtendedPublicKey(seed).head;
+    const edHeadBE = P.U256BE.encode(P.U256LE.decode(edHead));
+    const subkeyBE = P.U256BE.encode(pgp.decodeSecretKey('', secSubkey.data, 'secretSubkey'));
+    const subkeyLE = P.U256LE.encode(P.U256BE.decode(subkeyBE));
+    notDeepStrictEqual(subkeyLE, edHead);
+    notDeepStrictEqual(subkeyBE, edHeadBE);
+    // Verify RFC 7748 clamping on the stored Curve25519 scalar
+    deepStrictEqual(subkeyLE[0] & 7, 0);
+    deepStrictEqual(subkeyLE[31] & 0xc0, 0x40);
+    // Verify public subkey matches decoded secret subkey and differs from Ed25519 birational map
+    const derivedPub = bytesToBigInt(
+      concatBytes(Uint8Array.of(0x40), x25519.scalarMultBase(subkeyLE))
+    );
+    const reusedPub = bytesToBigInt(
+      concatBytes(Uint8Array.of(0x40), x25519.scalarMultBase(edHead))
+    );
+    deepStrictEqual(id.cvPubPacket.algo.data.pub, derivedPub);
+    notDeepStrictEqual(id.cvPubPacket.algo.data.pub, reusedPub);
+  });
   it('PGP Keys', () => {
     const { publicKey: pub } = pgp.getKeys(seed, NAME_EMAIL, PWD, 0);
     deepStrictEqual(
@@ -1963,12 +2004,12 @@ mDMEAAAAABYJKwYBBAHaRw8BAQdA2QIU3+eeQjGWpvS2/6iR3CbKu6iq+JbnM4HL
 kyRFkfm0BWEgPGE+iJQEExYKADwWIQQzKMoIOBaUYqaTmfoamwl0PC4LXgUCAAAA
 AAIbAwULCQgHAgMiAgEGFQoJCAsCBBYCAwECHgcCF4AACgkQGpsJdDwuC147OwEA
 pgliM0hV4XfbsZMUyGci9pjsMRZO53tOobWdvhu8Gs8BAKwlB+XKCh9+kVBvxoZt
-hHVBDgq0RFd26LRYHOg7bTcNuDgEAAAAABIKKwYBBAGXVQEFAQEHQBQ0JxdcnQhq
-oDJmCZPdPTLT8aluxJBpIIqdZHOZBBk1AwEIB4h4BBgWCgAgFiEEMyjKCDgWlGKm
-k5n6GpsJdDwuC14FAgAAAAACGwwACgkQGpsJdDwuC14bXgD/WBl23FKvTCTFnbt0
-ltbVab4qEXPlSWkzfVyNGJfn9WsA/ja+yuocyI04UU8Wx5JK7iAlmFpnDmQtH6A6
-fTxMaZcG
-=6pnW
+hHVBDgq0RFd26LRYHOg7bTcNuDgEAAAAABIKKwYBBAGXVQEFAQEHQEAbDTfxupg5
+i3giy6PO6jEU66h8GZ22A2/FwiHqwiQkAwEIB4h4BBgWCgAgFiEEMyjKCDgWlGKm
+k5n6GpsJdDwuC14FAgAAAAACGwwACgkQGpsJdDwuC149dAEApZ3On3FDN082Orx/
+FT5TiQpJ3PYn+EmW5QfVBS88UykA/i/zVkw7TtkelwJJId0AnZMlLePq2kaTN0DQ
+J7wXYe4F
+=m6oD
 -----END PGP PUBLIC KEY BLOCK-----
 `
     );
@@ -1982,12 +2023,12 @@ mDMEAAAAexYJKwYBBAHaRw8BAQdA2QIU3+eeQjGWpvS2/6iR3CbKu6iq+JbnM4HL
 kyRFkfm0BWEgPGE+iJQEExYKADwWIQRnAFrpj5zsKWjJUsGjAb/LbAwBBwUCAAAA
 ewIbAwULCQgHAgMiAgEGFQoJCAsCBBYCAwECHgcCF4AACgkQowG/y2wMAQee4gEA
 qBdI8T8Dy1ImB1OtuBcnMq8xyV6iGn3LU5KFzn1AEzIA/3/FKasXRqLkQcDNXkqj
-lWO1aZBR+SfRdBKhrNgPJOUOuDgEAAAAexIKKwYBBAGXVQEFAQEHQBQ0JxdcnQhq
-oDJmCZPdPTLT8aluxJBpIIqdZHOZBBk1AwEIB4h4BBgWCgAgFiEEZwBa6Y+c7Clo
-yVLBowG/y2wMAQcFAgAAAHsCGwwACgkQowG/y2wMAQebUwEAhzh0SQPNIoymV04j
-oI1noKMUcAccBWq0IPXjfz3rUK0A/R04pwHhkHh4dBVDxoR3CyHYK9HRMXSZVBL1
-jPfr1XwC
-=HQ9C
+lWO1aZBR+SfRdBKhrNgPJOUOuDgEAAAAexIKKwYBBAGXVQEFAQEHQEAbDTfxupg5
+i3giy6PO6jEU66h8GZ22A2/FwiHqwiQkAwEIB4h4BBgWCgAgFiEEZwBa6Y+c7Clo
+yVLBowG/y2wMAQcFAgAAAHsCGwwACgkQowG/y2wMAQc0iwEAmhPZ83w/bWukNQec
+mzA3+MEB5swvKUKYI6TS1zdLIVsA/2hvepo3Tm3zsbeEKfb9+aV6bz+XvmDWU2tP
+cd5kEBoO
+=rd0h
 -----END PGP PUBLIC KEY BLOCK-----
 `
     );
