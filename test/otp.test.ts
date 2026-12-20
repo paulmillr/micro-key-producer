@@ -158,4 +158,14 @@ describe('otp', () => {
   });
 });
 
+it('otp: rejects Object.prototype algorithm names and accepts frozen opts', () => {
+  const opts = otp.parse('ZYTYYE5FOAGW5ML7LRWUL4WTZLNJAMZS');
+  throws(() => otp.hotp({ ...opts, algorithm: 'toString' }, 0), /TOTP: unknown hash: toString/);
+  throws(() => otp.hotp({ ...opts, algorithm: 'constructor' }, 0), /TOTP: unknown hash: constructor/);
+
+  const frozen = Object.freeze({ ...opts });
+  eql(otp.hotp(frozen, 0), otp.hotp(opts, 0));
+  eql(otp.buildURL(frozen), otp.buildURL(opts));
+});
+
 it.runWhen(import.meta.url);

@@ -120,17 +120,17 @@ export function parse(otp: string): OTPOpts & { secret: Uint8Array<ArrayBuffer> 
 export function buildURL(opts: OTPOpts): string {
   if (!packedUtils.isPlainObject(opts))
     throw new TypeError('"opts" expected object, got type=' + typeof opts);
-  opts.algorithm = astring(opts.algorithm, 'opts.algorithm');
-  opts.digits = assertOtpDigits(opts.digits, 'opts.digits');
+  const algorithm = astring(opts.algorithm, 'opts.algorithm');
+  const digits = assertOtpDigits(opts.digits, 'opts.digits');
   anumber(opts.interval, 'opts.interval');
-  opts.secret = assertOtpSecret(opts.secret, 'opts.secret');
+  const secret = assertOtpSecret(opts.secret, 'opts.secret');
   // OTPOpts only carries the secret/hash/digits/interval core, so serialization
   // canonicalizes back to the minimal unlabeled TOTP URL and drops any original
   // issuer/label metadata.
-  const sec = base32.encode(opts.secret).replace(/=/gm, '');
+  const sec = base32.encode(secret).replace(/=/gm, '');
   const int_ = opts.interval;
-  const algo = opts.algorithm.toUpperCase();
-  return `otpauth://totp/?secret=${sec}&interval=${int_}&digits=${opts.digits}&algorithm=${algo}`;
+  const algo = algorithm.toUpperCase();
+  return `otpauth://totp/?secret=${sec}&interval=${int_}&digits=${digits}&algorithm=${algo}`;
 }
 
 /**
@@ -150,23 +150,28 @@ export function buildURL(opts: OTPOpts): string {
 export function hotp(opts: OTPOpts, counter: number | bigint): string {
   if (!packedUtils.isPlainObject(opts))
     throw new TypeError('"opts" expected object, got type=' + typeof opts);
-  opts.algorithm = astring(opts.algorithm, 'opts.algorithm');
-  opts.digits = assertOtpDigits(opts.digits, 'opts.digits');
+  const algorithm = astring(opts.algorithm, 'opts.algorithm');
+  const digits = assertOtpDigits(opts.digits, 'opts.digits');
   anumber(opts.interval, 'opts.interval');
-  opts.secret = assertOtpSecret(opts.secret, 'opts.secret');
+  const secret = assertOtpSecret(opts.secret, 'opts.secret');
   if (typeof counter === 'number') anumber(counter, 'counter');
   else if (typeof counter !== 'bigint')
     throw new TypeError('"counter" expected number or bigint, got type=' + typeof counter);
-  const hash = { sha1, sha256, sha512 }[opts.algorithm];
-  if (!hash) throw new Error(`TOTP: unknown hash: ${opts.algorithm}`);
+  const hashes: Record<string, typeof sha1> = Object.assign(Object.create(null), {
+    sha1,
+    sha256,
+    sha512,
+  });
+  const hash = hashes[algorithm];
+  if (!hash) throw new Error(`TOTP: unknown hash: ${algorithm}`);
   // RFC 4226 §5.1 defines C as the exact 8-byte counter moving factor; JS
   // numbers above MAX_SAFE_INTEGER cannot identify that counter without loss.
   if (typeof counter === 'number' && !Number.isSafeInteger(counter))
     throw new Error(`HOTP: expected safe integer counter. Got: ${counter}`);
-  const mac = hmac(hash, opts.secret, U64BE.encode(BigInt(counter)));
+  const mac = hmac(hash, secret, U64BE.encode(BigInt(counter)));
   const offset = mac[mac.length - 1]! & 0x0f;
   const num = U32BE.decode(mac.slice(offset, offset + 4)) & 0x7fffffff;
-  return num.toString().slice(-opts.digits).padStart(opts.digits, '0');
+  return num.toString().slice(-digits).padStart(digits, '0');
 }
 
 /**
